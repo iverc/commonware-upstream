@@ -9,21 +9,25 @@ use commonware_consensus::{
     Epochable as _,
     marshal::core::Variant,
     simplex::{scheme::Scheme, types::Finalization},
-    types::FixedEpocher,
+    types::{Epoch, FixedEpocher},
 };
+use commonware_cryptography::certificate::{ConstantProvider, Provider, Scoped};
 use commonware_p2p::{Blocker, Receiver, Sender};
 use commonware_parallel::Strategy;
 use commonware_runtime::{Clock, ContextCell, Handle, Metrics, Spawner, spawn_cell};
 use commonware_utils::NonZeroDuration;
 use discovery::Discovery;
 use rand_core::CryptoRng;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    sync::Arc,
+};
 
 mod discovery;
 mod service;
 
 /// Configuration for the DKG probe actor.
-pub struct Config<E, M, S, V, T, B>
+pub struct Config<E, M, S, V, T, B, P = S>
 where
     E: Spawner + CryptoRng + Clock + Metrics,
     M: Manager<
@@ -50,7 +54,7 @@ where
     /// on a floor paired with info from an older epoch.
     pub floor: Option<Finalization<S, V::Commitment>>,
     /// All-epoch certificate verifier built from the constant BLS identity.
-    pub verifier: S,
+    pub verifier: P,
     /// Public epoch information carried by genesis.
     pub genesis: EpochInfo<
         <V::ApplicationBlock as ReshareBlock>::Variant,
@@ -91,7 +95,7 @@ where
     manager: M,
     bootstrap: Bootstrap<S::PublicKey, <V::ApplicationBlock as ReshareBlock>::Directory>,
     floor: Option<Finalization<S, V::Commitment>>,
-    verifier: S,
+    verifier: Arc<dyn Fn(Epoch) -> Option<Scoped<S>> + Send + Sync>,
     genesis: EpochInfo<
         <V::ApplicationBlock as ReshareBlock>::Variant,
         S::PublicKey,
@@ -119,6 +123,23 @@ where
 {
     /// Creates a probe actor and its mailbox.
     pub fn new(config: Config<E, M, S, V, T, B>) -> (Self, Mailbox<S, V>) {
+        let provider = ConstantProvider::new(config.verifier.clone());
+        Self::with_lookup(config, move |epoch| provider.scoped(epoch))
+    }
+
+    /// Creates a probe whose certificate verification is scoped by the finalized epoch.
+    pub fn new_with_provider<P>(config: Config<E, M, S, V, T, B, P>) -> (Self, Mailbox<S, V>)
+    where
+        P: Provider<Scope = Epoch, Scheme = S>,
+    {
+        let provider = config.verifier.clone();
+        Self::with_lookup(config, move |epoch| provider.scoped(epoch))
+    }
+
+    fn with_lookup<P>(
+        config: Config<E, M, S, V, T, B, P>,
+        verifier: impl Fn(Epoch) -> Option<Scoped<S>> + Send + Sync + 'static,
+    ) -> (Self, Mailbox<S, V>) {
         let (sender, mailbox) =
             actor_mailbox::new(config.context.child("mailbox"), config.mailbox_size);
         let mailbox_handle = Mailbox::new(sender);
@@ -129,7 +150,7 @@ where
                 manager: config.manager,
                 bootstrap: config.bootstrap,
                 floor: config.floor,
-                verifier: config.verifier,
+                verifier: Arc::new(verifier),
                 genesis: config.genesis,
                 strategy: config.strategy,
                 blocker: config.blocker,

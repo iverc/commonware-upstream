@@ -16,6 +16,7 @@ use commonware_consensus::{
     simplex::{scheme::Scheme, types::Finalization},
     types::{Epoch, Epocher, FixedEpocher, Height},
 };
+use commonware_cryptography::certificate::Verifier as _;
 use commonware_macros::select_loop;
 use commonware_p2p::{Blocker, Receiver, Recipients, Sender};
 use commonware_parallel::Strategy;
@@ -140,7 +141,9 @@ where
     pub(super) mailbox: ActorReceiver<Message<S, V>>,
     pub(super) manager: M,
     pub(super) bootstrap: Bootstrap<S::PublicKey, <V::ApplicationBlock as ReshareBlock>::Directory>,
-    pub(super) verifier: S,
+    pub(super) verifier: std::sync::Arc<
+        dyn Fn(Epoch) -> Option<commonware_cryptography::certificate::Scoped<S>> + Send + Sync,
+    >,
     pub(super) genesis: EpochInfo<
         <V::ApplicationBlock as ReshareBlock>::Variant,
         S::PublicKey,
@@ -326,10 +329,9 @@ where
         message: impl Buf,
         boundary_sender: &mut impl Sender<PublicKey = S::PublicKey>,
     ) {
-        let response = match wire::read_response::<S, V, _>(
-            message,
-            &self.verifier.certificate_codec_config(),
-        ) {
+        let response = match wire::read_response_scoped::<S, V, _>(message, |epoch| {
+            (self.verifier)(epoch).map(|scoped| scoped.certificate_codec_config())
+        }) {
             Ok(Some(response)) => response,
             Ok(None) => return,
             Err(err) => {
@@ -388,11 +390,10 @@ where
             );
             return;
         }
-        if !finalization.verify(
-            self.context.as_present_mut(),
-            &self.verifier,
-            &self.strategy,
-        ) {
+        let Some(verifier) = (self.verifier)(finalization.epoch()) else {
+            return;
+        };
+        if !finalization.verify(self.context.as_present_mut(), &verifier, &self.strategy) {
             commonware_p2p::block!(self.blocker, peer, "invalid latest finalization");
             return;
         }
@@ -483,11 +484,10 @@ where
             return;
         }
 
-        if !finalization.verify(
-            self.context.as_present_mut(),
-            &self.verifier,
-            &self.strategy,
-        ) {
+        let Some(verifier) = (self.verifier)(finalization.epoch()) else {
+            return;
+        };
+        if !finalization.verify(self.context.as_present_mut(), &verifier, &self.strategy) {
             commonware_p2p::block!(self.blocker, peer, "invalid bootstrap boundary response");
             return;
         }
