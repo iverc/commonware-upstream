@@ -2073,15 +2073,16 @@ mod tests {
                     finalization.clone(),
                 )
                 .encode();
-            let config = fixture.schemes[0].certificate_codec_config();
             let claimed = finalization.epoch();
 
-            let response =
-                wire::read_response_scoped::<mocks::TestScheme, mocks::TestMarshalVariant, _>(
-                    message.clone(),
-                    |epoch| (epoch == claimed).then(|| config.clone()),
-                )
-                .expect("response must decode");
+            let response = wire::read_response_scoped::<
+                mocks::TestScheme,
+                mocks::TestMarshalVariant,
+                _,
+            >(message.clone(), |epoch| {
+                (epoch == claimed).then(|| fixture.schemes[0].certificate_codec_config())
+            })
+            .expect("response must decode");
             let Some(wire::Response::Latest(decoded)) = response else {
                 panic!("response must decode as the latest finalization");
             };
