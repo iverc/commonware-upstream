@@ -2057,6 +2057,75 @@ mod tests {
         });
     }
 
+    /// A finalization response decodes under the configuration of the epoch it claims, and a
+    /// response for an epoch without a configuration is ignored rather than rejected.
+    #[test]
+    fn responses_decode_under_their_epoch() {
+        let runner = deterministic::Runner::timed(Duration::from_secs(5));
+        runner.start(|mut context| async move {
+            let fixture = mocks::scheme_fixture_n(&mut context, 4);
+            let participants = fixture.participants.clone();
+            let (block, _) = boundary_block(Epoch::new(1), participants[0].clone(), &participants);
+            let finalization =
+                boundary_finalization(Epoch::new(1), block.digest(), &fixture.schemes);
+            let message =
+                wire::Message::<mocks::TestScheme, mocks::TestMarshalVariant>::LatestResponse(
+                    finalization.clone(),
+                )
+                .encode();
+            let config = fixture.schemes[0].certificate_codec_config();
+            let claimed = finalization.epoch();
+
+            let response =
+                wire::read_response_scoped::<mocks::TestScheme, mocks::TestMarshalVariant, _>(
+                    message.clone(),
+                    |epoch| (epoch == claimed).then(|| config.clone()),
+                )
+                .expect("response must decode");
+            let Some(wire::Response::Latest(decoded)) = response else {
+                panic!("response must decode as the latest finalization");
+            };
+            assert_eq!(decoded, finalization);
+
+            let response = wire::read_response_scoped::<
+                mocks::TestScheme,
+                mocks::TestMarshalVariant,
+                _,
+            >(message, |_| None)
+            .expect("an unknown epoch must not be a decoding error");
+            assert!(response.is_none());
+        });
+    }
+
+    /// A source whose plan never reached an epoch's boundary serves it from marshal, so a
+    /// joiner resolves the epoch from a source that synchronized past the boundary.
+    #[test]
+    fn serves_marshal_boundary_without_checkpoint() {
+        let runner = deterministic::Runner::timed(Duration::from_secs(30));
+        runner.start(|mut context| async move {
+            let fixture = mocks::scheme_fixture_n(&mut context, 4);
+            let source = Source {
+                marshal: vec![Epoch::new(1)],
+                checkpoints: Vec::new(),
+            };
+            let mut harness =
+                Harness::start_source(&mut context, fixture, source, Epoch::zero(), None).await;
+            let subscription = harness.joiner.subscribe();
+            let target = harness.complete_target_sample();
+
+            // Only the source answers boundary requests, and it holds no checkpoint, so the
+            // artifact resolves from its marshal.
+            let artifact = subscription.await.expect("artifact must resolve");
+            assert_eq!(artifact.floor, target);
+            assert_artifact(
+                artifact,
+                &harness.boundary_finalization,
+                &harness.boundary_sharing,
+                &harness.participants,
+            );
+        });
+    }
+
     /// The source answers no boundary request for an epoch whose checkpoint lacks a
     /// finalization, even when its marshal stores the boundary.
     #[test]
