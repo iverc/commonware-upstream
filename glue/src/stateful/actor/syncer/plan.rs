@@ -45,12 +45,26 @@ where
     /// determine whether state sync already completed cannot safely choose a
     /// startup path.
     pub async fn init(context: E, partition_prefix: impl AsRef<str>) -> Self {
+        Self::init_with_certificate_codec(
+            context,
+            partition_prefix,
+            S::certificate_codec_config_unbounded(),
+        )
+        .await
+    }
+
+    /// Opens sync metadata with an epoch-aware certificate codec.
+    pub async fn init_with_certificate_codec(
+        context: E,
+        partition_prefix: impl AsRef<str>,
+        certificate_codec_config: <S::Certificate as commonware_codec::Read>::Cfg,
+    ) -> Self {
         let partition_prefix = partition_prefix.as_ref();
         let metadata = Metadata::init(
             context.child("metadata"),
             metadata::Config {
                 partition: format!("{partition_prefix}{SYNC_METADATA_SUFFIX}"),
-                codec_config: S::certificate_codec_config_unbounded(),
+                codec_config: certificate_codec_config,
             },
         )
         .await
