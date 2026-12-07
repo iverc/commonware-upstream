@@ -22,8 +22,8 @@ use rand_core::CryptoRng;
 use tracing::debug;
 
 /// Serving phase of the probe actor. It answers latest-finalization requests from the
-/// attached marshal and boundary requests from the attached plan or marshal.
-/// It sends no discovery requests.
+/// attached marshal and boundary requests from the attached plan, or from marshal when the
+/// plan never reached the boundary. It sends no discovery requests.
 pub(super) struct Service<E, S, V, B>
 where
     E: Spawner + CryptoRng + Clock + Metrics,
@@ -134,30 +134,38 @@ where
         }
     }
 
-    /// Returns the certified boundary from the checkpoint or the finalized archive.
+    /// Returns the finalization of the boundary block that introduces `epoch`.
+    ///
+    /// A checkpoint answers first. Without one, marshal's finalized archive answers, but only
+    /// while the plan holds no checkpoint for a later epoch: a plan that moved on evicted the
+    /// boundary on purpose, so joiners sample a newer one.
     async fn produce_finalization(
         &mut self,
         epoch: Epoch,
     ) -> Option<Finalization<S, V::Commitment>> {
-        if let Some(checkpoint) = self.plan.checkpoint(epoch).await
-            && let Some(finalization) = checkpoint.finalization()
-        {
-            return Some(finalization.clone());
+        if let Some(checkpoint) = self.plan.checkpoint(epoch).await {
+            return checkpoint.finalization().cloned();
         }
-        self.marshal
-            .get_finalization(self.boundary_height(epoch)?)
-            .await
+        let height = self.boundary_height(epoch)?;
+        if self.plan.has_checkpoint_from(epoch).await {
+            return None;
+        }
+        self.marshal.get_finalization(height).await
     }
 
     /// Returns the boundary block that introduces `epoch` under the same conditions as
     /// [`Self::produce_finalization`].
     async fn produce_block(&mut self, epoch: Epoch) -> Option<V::Block> {
-        if let Some(checkpoint) = self.plan.checkpoint(epoch).await
-            && checkpoint.finalization().is_some()
-        {
-            return Some(checkpoint.block());
+        if let Some(checkpoint) = self.plan.checkpoint(epoch).await {
+            return checkpoint
+                .finalization()
+                .is_some()
+                .then(|| checkpoint.block());
         }
         let height = self.boundary_height(epoch)?;
+        if self.plan.has_checkpoint_from(epoch).await {
+            return None;
+        }
         self.marshal.get_finalization(height).await?;
         self.marshal.get_block(height).await
     }
