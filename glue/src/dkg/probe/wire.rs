@@ -5,8 +5,12 @@ use commonware_codec::{
     Buf, Decode, DecodeExt, EncodeSize, Error, FixedSize, MaxEncodeSize, Read, ReadExt, Write,
 };
 use commonware_consensus::{
+    Epochable as _,
     marshal::core::{ExpectedCommitment, Variant},
-    simplex::{scheme::Scheme, types::Finalization},
+    simplex::{
+        scheme::Scheme,
+        types::{Finalization, Proposal},
+    },
     types::Epoch,
 };
 use commonware_parallel::Strategy;
@@ -225,9 +229,24 @@ pub(crate) fn read_request(mut reader: impl Buf) -> Result<Option<Request>, Erro
 /// Decodes a response, returning `Ok(None)` if the tag names a request.
 ///
 /// A block response's body stays encoded (see [`read_block`]).
+#[cfg(test)]
 pub(crate) fn read_response<S, V, R>(
-    mut reader: R,
+    reader: R,
     certificate_cfg: &<S::Certificate as Read>::Cfg,
+) -> Result<Option<Response<S, V, R>>, Error>
+where
+    S: Scheme<V::Commitment>,
+    V: Variant,
+    R: Buf,
+{
+    read_response_scoped::<S, V, _>(reader, |_| Some(certificate_cfg.clone()))
+}
+
+/// Decodes finality with the claimed epoch's configuration. Unavailable
+/// committee evidence causes the response to be ignored without blaming the peer.
+pub(crate) fn read_response_scoped<S, V, R>(
+    mut reader: R,
+    certificate_cfg: impl FnOnce(Epoch) -> Option<<S::Certificate as Read>::Cfg>,
 ) -> Result<Option<Response<S, V, R>>, Error>
 where
     S: Scheme<V::Commitment>,
@@ -236,18 +255,26 @@ where
 {
     let tag = Tag::read(&mut reader)?;
     match tag {
-        Tag::BoundaryResponse => Ok(Some(Response::Boundary(Finalization::decode_cfg(
-            reader,
-            certificate_cfg,
-        )?))),
+        Tag::BoundaryResponse | Tag::LatestResponse => {
+            let proposal = Proposal::<V::Commitment>::read(&mut reader)?;
+            let Some(config) = certificate_cfg(proposal.epoch()) else {
+                return Ok(None);
+            };
+            let certificate = S::Certificate::decode_cfg(reader, &config)?;
+            let finalization = Finalization {
+                proposal,
+                certificate,
+            };
+            Ok(Some(if tag == Tag::BoundaryResponse {
+                Response::Boundary(finalization)
+            } else {
+                Response::Latest(finalization)
+            }))
+        }
         Tag::BlockResponse => Ok(Some(Response::Block {
             epoch: Epoch::read(&mut reader)?,
             body: reader,
         })),
-        Tag::LatestResponse => Ok(Some(Response::Latest(Finalization::decode_cfg(
-            reader,
-            certificate_cfg,
-        )?))),
         Tag::BoundaryRequest | Tag::BlockRequest | Tag::LatestRequest => Ok(None),
     }
 }
