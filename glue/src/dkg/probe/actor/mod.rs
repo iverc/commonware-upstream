@@ -9,21 +9,28 @@ use commonware_consensus::{
     Epochable as _,
     marshal::core::Variant,
     simplex::{scheme::Scheme, types::Finalization},
-    types::FixedEpocher,
+    types::{Epoch, FixedEpocher},
 };
+use commonware_cryptography::certificate::{ConstantProvider, Provider, Scoped};
 use commonware_p2p::{Blocker, Receiver, Sender};
 use commonware_parallel::Strategy;
 use commonware_runtime::{Clock, ContextCell, Handle, Metrics, Spawner, spawn_cell};
 use commonware_utils::NonZeroDuration;
 use discovery::Discovery;
 use rand_core::CryptoRng;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    sync::Arc,
+};
 
 mod discovery;
 mod service;
 
+/// Returns the certificate verifier for an epoch, or `None` if the epoch is unknown.
+type EpochVerifier<S> = Arc<dyn Fn(Epoch) -> Option<Scoped<S>> + Send + Sync>;
+
 /// Configuration for the DKG probe actor.
-pub struct Config<E, M, S, V, T, B>
+pub struct Config<E, M, S, V, T, B, P = S>
 where
     E: Spawner + CryptoRng + Clock + Metrics,
     M: Manager<
@@ -49,8 +56,11 @@ where
     /// [`state_sync::Plan::init`](crate::dkg::state_sync::Plan::init) may panic
     /// on a floor paired with info from an older epoch.
     pub floor: Option<Finalization<S, V::Commitment>>,
-    /// All-epoch certificate verifier built from the constant BLS identity.
-    pub verifier: S,
+    /// Certificate verifier for discovered finalizations.
+    ///
+    /// [`Actor::new`] takes one verifier for every epoch, such as one built from the constant
+    /// BLS identity. [`Actor::new_with_provider`] takes a [`Provider`] scoped by epoch.
+    pub verifier: P,
     /// Public epoch information carried by genesis.
     pub genesis: EpochInfo<
         <V::ApplicationBlock as ReshareBlock>::Variant,
@@ -91,7 +101,7 @@ where
     manager: M,
     bootstrap: Bootstrap<S::PublicKey, <V::ApplicationBlock as ReshareBlock>::Directory>,
     floor: Option<Finalization<S, V::Commitment>>,
-    verifier: S,
+    verifier: EpochVerifier<S>,
     genesis: EpochInfo<
         <V::ApplicationBlock as ReshareBlock>::Variant,
         S::PublicKey,
@@ -119,6 +129,29 @@ where
 {
     /// Creates a probe actor and its mailbox.
     pub fn new(config: Config<E, M, S, V, T, B>) -> (Self, Mailbox<S, V>) {
+        let provider = ConstantProvider::new(config.verifier.clone());
+        Self::with_lookup(config, move |epoch| provider.scoped(epoch))
+    }
+
+    /// Creates a probe actor and its mailbox, verifying each finalization under the scheme that
+    /// `config.verifier` provides for the finalization's epoch.
+    ///
+    /// A network that changes its signing scheme or committee between epochs, such as one on
+    /// [`either`](commonware_consensus::simplex::scheme::either), cannot verify every epoch with
+    /// one verifier. A response for an epoch the provider has no scheme for is ignored and the
+    /// sending peer is not blocked.
+    pub fn new_with_provider<P>(config: Config<E, M, S, V, T, B, P>) -> (Self, Mailbox<S, V>)
+    where
+        P: Provider<Scope = Epoch, Scheme = S>,
+    {
+        let provider = config.verifier.clone();
+        Self::with_lookup(config, move |epoch| provider.scoped(epoch))
+    }
+
+    fn with_lookup<P>(
+        config: Config<E, M, S, V, T, B, P>,
+        verifier: impl Fn(Epoch) -> Option<Scoped<S>> + Send + Sync + 'static,
+    ) -> (Self, Mailbox<S, V>) {
         let (sender, mailbox) =
             actor_mailbox::new(config.context.child("mailbox"), config.mailbox_size);
         let mailbox_handle = Mailbox::new(sender);
@@ -129,7 +162,7 @@ where
                 manager: config.manager,
                 bootstrap: config.bootstrap,
                 floor: config.floor,
-                verifier: config.verifier,
+                verifier: Arc::new(verifier),
                 genesis: config.genesis,
                 strategy: config.strategy,
                 blocker: config.blocker,
