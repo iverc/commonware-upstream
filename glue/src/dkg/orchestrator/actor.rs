@@ -28,7 +28,7 @@ use commonware_cryptography::{
 use commonware_macros::{select, select_loop};
 use commonware_p2p::{
     Blocker, Channel, Message as P2pMessage, Receiver, Sender,
-    utils::mux::{Builder, MuxHandle, Muxer},
+    utils::mux::{Builder, MuxHandle, Muxer, SubReceiver, SubSender},
 };
 use commonware_parallel::Strategy;
 use commonware_runtime::{
@@ -46,6 +46,13 @@ use std::{
     time::Duration,
 };
 use tracing::{debug, error, info, warn};
+
+type EpochChannel<S> = (
+    SubSender<S>,
+    SubReceiver<<S as commonware_p2p::LimitedSender>::PublicKey>,
+);
+type EngineConfig<P, MV, A, L, B, T> =
+    simplex::Config<<P as Provider>::Scheme, L, B, <MV as MarshalVariant>::Commitment, A, A, A, T>;
 
 struct Channels<S: Sender> {
     vote: MuxHandle<S>,
@@ -291,29 +298,81 @@ where
     ///
     /// See [Failures](crate::dkg::orchestrator#failures) for when the returned
     /// task exits or panics.
-    pub fn start<S, R>(
-        mut self,
-        votes: (S, R),
-        certificates: (S, R),
-        resolver: (S, R),
-    ) -> Handle<()>
+    pub fn start<S, R>(self, votes: (S, R), certificates: (S, R), resolver: (S, R)) -> Handle<()>
     where
         S: Sender<Name = <P::Scheme as Verifier>::Name>,
         R: Receiver<Name = <P::Scheme as Verifier>::Name>,
     {
-        spawn_cell!(self.context, self.run(votes, certificates, resolver,))
+        self.start_with_engine(
+            votes,
+            certificates,
+            resolver,
+            |context, config, vote, certificate, resolver| {
+                simplex::Engine::new(context, config).start(vote, certificate, resolver)
+            },
+        )
+    }
+
+    /// Spawns the orchestrator like [`Self::start`], but starts each epoch's engine with
+    /// `start_engine` instead of a [`simplex::Engine`] on the provider's scheme.
+    ///
+    /// Upon entering an epoch, the orchestrator calls `start_engine` once with the epoch's
+    /// context, its Simplex configuration (the provider's scheme for the epoch, the floor, and
+    /// the application as automaton, relay, and reporter), and its vote, certificate, and
+    /// resolver subchannels. It stops the returned task when it leaves the epoch, as it stops
+    /// the engine [`Self::start`] builds.
+    ///
+    /// A network whose provider changes signing scheme between epochs, such as
+    /// [`either`](commonware_consensus::simplex::scheme::either), uses this to run each epoch's
+    /// engine on that epoch's native scheme and lift its certificates into the provider's
+    /// certificate type before they reach the application.
+    pub fn start_with_engine<S, R, F>(
+        mut self,
+        votes: (S, R),
+        certificates: (S, R),
+        resolver: (S, R),
+        start_engine: F,
+    ) -> Handle<()>
+    where
+        S: Sender<PublicKey = <P::Scheme as Verifier>::PublicKey>,
+        R: Receiver<PublicKey = <P::Scheme as Verifier>::PublicKey>,
+        F: Fn(
+                E,
+                EngineConfig<P, MV, A, L, B, T>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+            ) -> Handle<()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        spawn_cell!(
+            self.context,
+            self.run(votes, certificates, resolver, start_engine)
+        )
     }
 
     /// Drives epoch consensus from finalized blocks and future-epoch traffic
     /// until shutdown.
-    async fn run<S, R>(
+    async fn run<S, R, F>(
         mut self,
         (vote_sender, vote_receiver): (S, R),
         (certificate_sender, certificate_receiver): (S, R),
         (resolver_sender, resolver_receiver): (S, R),
+        start_engine: F,
     ) where
         S: Sender<Name = <P::Scheme as Verifier>::Name>,
         R: Receiver<Name = <P::Scheme as Verifier>::Name>,
+        F: Fn(
+                E,
+                EngineConfig<P, MV, A, L, B, T>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+            ) -> Handle<()>
+            + Send
+            + Sync,
     {
         let mut channels = self.create_channels(
             (vote_sender, vote_receiver),
@@ -326,7 +385,13 @@ where
             return;
         };
         let mut active = match self
-            .enter_epoch(start.epoch, start.floor, &start.info, &mut channels)
+            .enter_epoch(
+                start.epoch,
+                start.floor,
+                &start.info,
+                &mut channels,
+                &start_engine,
+            )
             .await
         {
             Ok(active) => active,
@@ -395,6 +460,7 @@ where
                             block.height(),
                             acknowledgement,
                             &mut channels,
+                            &start_engine,
                         )
                         .await;
                     if !keep_running {
@@ -598,16 +664,26 @@ where
     /// next epoch cannot be entered. Panics if the block is above the active
     /// epoch's final block (marshal skipped the final block) or if the final
     /// block does not carry the next epoch's [`EpochInfo`].
-    async fn handle_finalized<S>(
+    async fn handle_finalized<S, F>(
         &mut self,
         epocher: &FixedEpocher,
         active: &mut ActiveEpoch,
         height: Height,
         acknowledgement: ACK,
         channels: &mut Channels<S>,
+        start_engine: &F,
     ) -> bool
     where
         S: Sender<Name = <P::Scheme as Verifier>::Name>,
+        F: Fn(
+                E,
+                EngineConfig<P, MV, A, L, B, T>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+            ) -> Handle<()>
+            + Send
+            + Sync,
     {
         let current = active.epoch;
         let last = epocher
@@ -627,7 +703,7 @@ where
             return false;
         };
         let next = self
-            .enter_epoch(next_epoch, start.floor, &start.info, channels)
+            .enter_epoch(next_epoch, start.floor, &start.info, channels, start_engine)
             .await;
         let next = match next {
             Ok(next) => next,
@@ -661,7 +737,7 @@ where
     /// reaches `epoch`, if peer activation fails, or if a muxer has stopped.
     /// Panics if the provider has no scheme for `epoch`. The previous engine
     /// keeps running until the caller drops its [`ActiveEpoch`].
-    async fn enter_epoch<S>(
+    async fn enter_epoch<S, F>(
         &mut self,
         epoch: Epoch,
         floor: Floor<P::Scheme, MV::Commitment>,
@@ -671,9 +747,19 @@ where
             <MV::ApplicationBlock as ReshareBlock>::Directory,
         >,
         channels: &mut Channels<S>,
+        start_engine: &F,
     ) -> Result<ActiveEpoch, EnterEpochError<M::Error>>
     where
         S: Sender<Name = <P::Scheme as Verifier>::Name>,
+        F: Fn(
+                E,
+                EngineConfig<P, MV, A, L, B, T>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+                EpochChannel<S>,
+            ) -> Handle<()>
+            + Send
+            + Sync,
     {
         // Shutdown is polled first so a stop signal wins over an
         // already-marked gate.
@@ -701,34 +787,31 @@ where
             .context
             .child("consensus_engine")
             .with_attribute("epoch", epoch);
-        let engine = simplex::Engine::new(
-            context,
-            simplex::Config {
-                scheme: scheme.as_ref().clone(),
-                elector: self.simplex.elector.clone(),
-                blocker: self.oracle.clone(),
-                automaton: self.application.clone(),
-                relay: self.application.clone(),
-                reporter: self.application.clone(),
-                strategy: self.strategy.clone(),
-                partition: format!("{}_consensus_{epoch}", self.partition_prefix),
-                mailbox_size: self.simplex.mailbox_size,
-                epoch,
-                floor,
-                replay_buffer: self.simplex.replay_buffer,
-                write_buffer: self.simplex.write_buffer,
-                page_cache: self.simplex.page_cache.clone(),
-                leader_timeout: self.simplex.leader_timeout,
-                certification_timeout: self.simplex.certification_timeout,
-                timeout_retry: self.simplex.timeout_retry,
-                fetch_timeout: self.simplex.fetch_timeout,
-                fetch_retry_delay: self.simplex.fetch_retry_delay,
-                view_retention: self.simplex.view_retention,
-                skip: self.simplex.skip,
-                forward: self.simplex.forward,
-                track_historical_votes: self.simplex.track_historical_votes,
-            },
-        );
+        let config = simplex::Config {
+            scheme: scheme.as_ref().clone(),
+            elector: self.simplex.elector.clone(),
+            blocker: self.oracle.clone(),
+            automaton: self.application.clone(),
+            relay: self.application.clone(),
+            reporter: self.application.clone(),
+            strategy: self.strategy.clone(),
+            partition: format!("{}_consensus_{epoch}", self.partition_prefix),
+            mailbox_size: self.simplex.mailbox_size,
+            epoch,
+            floor,
+            replay_buffer: self.simplex.replay_buffer,
+            write_buffer: self.simplex.write_buffer,
+            page_cache: self.simplex.page_cache.clone(),
+            leader_timeout: self.simplex.leader_timeout,
+            certification_timeout: self.simplex.certification_timeout,
+            timeout_retry: self.simplex.timeout_retry,
+            fetch_timeout: self.simplex.fetch_timeout,
+            fetch_retry_delay: self.simplex.fetch_retry_delay,
+            view_retention: self.simplex.view_retention,
+            skip: self.simplex.skip,
+            forward: self.simplex.forward,
+            track_historical_votes: self.simplex.track_historical_votes,
+        };
 
         // Each epoch registers once, so a registration failure means the muxers
         // stopped with this context.
@@ -741,7 +824,7 @@ where
         let Ok(resolver) = channels.resolver.register(epoch.get()).await else {
             return Err(EnterEpochError::MuxClosed);
         };
-        let handle = engine.start(vote, certificate, resolver);
+        let handle = start_engine(context, config, vote, certificate, resolver);
         let _ = self.latest_epoch.try_set(epoch.get());
 
         info!(%epoch, "entered epoch");
