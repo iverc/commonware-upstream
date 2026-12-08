@@ -1,4 +1,5 @@
 use super::SyncState;
+use commonware_codec::Read;
 use commonware_consensus::{
     marshal::{Start, core::Variant},
     simplex::types::Finalization,
@@ -45,12 +46,33 @@ where
     /// determine whether state sync already completed cannot safely choose a
     /// startup path.
     pub async fn init(context: E, partition_prefix: impl AsRef<str>) -> Self {
+        Self::init_with_certificate_codec(
+            context,
+            partition_prefix,
+            S::certificate_codec_config_unbounded(),
+        )
+        .await
+    }
+
+    /// Opens sync metadata like [`Self::init`], decoding the stored floor's finalization with
+    /// `certificate_codec_config` instead of the scheme's static unbounded configuration.
+    ///
+    /// Pass [`Provider::certificate_codec_config_unbounded`] when the scheme's static
+    /// configuration cannot decode every epoch's certificates, as for
+    /// [`either`](commonware_consensus::simplex::scheme::either).
+    ///
+    /// [`Provider::certificate_codec_config_unbounded`]: commonware_cryptography::certificate::Provider::certificate_codec_config_unbounded
+    pub async fn init_with_certificate_codec(
+        context: E,
+        partition_prefix: impl AsRef<str>,
+        certificate_codec_config: <S::Certificate as Read>::Cfg,
+    ) -> Self {
         let partition_prefix = partition_prefix.as_ref();
         let metadata = Metadata::init(
             context.child("metadata"),
             metadata::Config {
                 partition: format!("{partition_prefix}{SYNC_METADATA_SUFFIX}"),
-                codec_config: S::certificate_codec_config_unbounded(),
+                codec_config: certificate_codec_config,
             },
         )
         .await

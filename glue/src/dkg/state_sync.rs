@@ -520,10 +520,11 @@ where
 
 /// Partition prefix and codec limits shared by the plan's records.
 #[derive(Clone)]
-struct Storage<C> {
+struct Storage<C, F> {
     partition_prefix: String,
     codec_config: EpochInfoCodecConfig,
     block_codec_config: C,
+    certificate_codec_config: F,
 }
 
 enum MaterialState<S, MV>
@@ -570,7 +571,7 @@ where
     MV::ApplicationBlock: ReshareBlock<PublicKey = S::PublicKey>,
 {
     state: Arc<AsyncMutex<PlanState<S, MV>>>,
-    storage: Option<Storage<BlockCfg<MV>>>,
+    storage: Option<Storage<BlockCfg<MV>, <S::Certificate as Read>::Cfg>>,
 }
 
 impl<S, MV> Clone for Plan<S, MV>
@@ -621,14 +622,39 @@ where
         config: Config<BlockCfg<MV>>,
         provided: Option<Material<S, MV>>,
     ) -> Self {
+        Self::init_with_certificate_codec(
+            context,
+            config,
+            provided,
+            S::certificate_codec_config_unbounded(),
+        )
+        .await
+    }
+
+    /// Opens the recovery plan like [`Self::init`], decoding stored finalizations with
+    /// `certificate_codec_config` instead of the scheme's static unbounded configuration.
+    ///
+    /// Pass [`Provider::certificate_codec_config_unbounded`] when the scheme's static
+    /// configuration cannot decode every epoch's certificates, as for
+    /// [`either`](commonware_consensus::simplex::scheme::either), whose certificates decode
+    /// under the scheme of their epoch.
+    ///
+    /// [`Provider::certificate_codec_config_unbounded`]: commonware_cryptography::certificate::Provider::certificate_codec_config_unbounded
+    pub async fn init_with_certificate_codec<E: Context>(
+        context: E,
+        config: Config<BlockCfg<MV>>,
+        provided: Option<Material<S, MV>>,
+        certificate_codec_config: <S::Certificate as Read>::Cfg,
+    ) -> Self {
         let codec_config = (config.max_participants, config.max_supported_mode);
         if let Some(provided) = &provided {
-            assert_provided(provided, codec_config);
+            assert_provided(provided, codec_config, &certificate_codec_config);
         }
         let storage = Storage {
             partition_prefix: config.partition_prefix,
             codec_config,
             block_codec_config: config.block_codec_config,
+            certificate_codec_config,
         };
         let checkpoints_context = context.child("checkpoints");
         let mut store = open_state_sync::<E, S, MV>(context, &storage).await;
@@ -810,7 +836,7 @@ where
 
 async fn open_state_sync<E, S, MV>(
     context: E,
-    storage: &Storage<BlockCfg<MV>>,
+    storage: &Storage<BlockCfg<MV>, <S::Certificate as Read>::Cfg>,
 ) -> Metadata<E, FixedBytes<1>, Stored<S, MV>>
 where
     E: Context,
@@ -824,7 +850,7 @@ where
             partition: format!("{}{STATE_SYNC_SUFFIX}", storage.partition_prefix),
             codec_config: (
                 storage.codec_config,
-                S::certificate_codec_config_unbounded(),
+                storage.certificate_codec_config.clone(),
             ),
         },
     )
@@ -834,7 +860,7 @@ where
 
 async fn open_checkpoints<E, S, MV>(
     context: E,
-    storage: &Storage<BlockCfg<MV>>,
+    storage: &Storage<BlockCfg<MV>, <S::Certificate as Read>::Cfg>,
 ) -> Metadata<E, U64, Checkpoint<S, MV>>
 where
     E: Context,
@@ -848,7 +874,7 @@ where
             partition: format!("{}{CHECKPOINT_SUFFIX}", storage.partition_prefix),
             codec_config: (
                 storage.block_codec_config.clone(),
-                S::certificate_codec_config_unbounded(),
+                storage.certificate_codec_config.clone(),
             ),
         },
     )
@@ -859,6 +885,7 @@ where
 fn assert_provided<S, D, V, Dir>(
     state_sync: &StateSync<S, D, V, Dir>,
     codec_config: EpochInfoCodecConfig,
+    certificate_codec_config: &<S::Certificate as Read>::Cfg,
 ) where
     S: Scheme<D>,
     D: Digest,
@@ -868,7 +895,7 @@ fn assert_provided<S, D, V, Dir>(
     assert_epoch(state_sync);
     StateSync::<S, D, V, Dir>::decode_cfg(
         state_sync.encode(),
-        &(codec_config, S::certificate_codec_config_unbounded()),
+        &(codec_config, certificate_codec_config.clone()),
     )
     .expect("provided state sync material must satisfy codec config");
 }
@@ -902,6 +929,7 @@ mod tests {
     use commonware_cryptography::{
         Digested, Digestible as _, Hasher as _, Sha256, Signer as _,
         bls12381::{dkg::feldman_desmedt::deal, primitives::sharing::Mode},
+        certificate::Provider as _,
         ed25519,
     };
     use commonware_p2p::Address;
@@ -1143,6 +1171,48 @@ mod tests {
             assert_eq!(restored.commitment(), digest);
             assert_eq!(restored.finalization(), Some(&boundary_finalization));
             assert_eq!(restored.info(), info);
+        });
+    }
+
+    /// A plan opened with a supplied certificate codec configuration reads back the material
+    /// and the finalized checkpoint a plan opened with [`Plan::init`] stored.
+    #[test]
+    fn supplied_certificate_codec_reads_stored_records() {
+        deterministic::Runner::default().start(|mut context| async move {
+            let material = state_sync(&mut context, Epoch::new(2));
+            let info = state_sync(&mut context, Epoch::new(3)).info;
+            let block = boundary_block(Epoch::new(3), info);
+            let digest = block.digest();
+            let fixture = mocks::scheme_fixture_n(&mut context, 4);
+            let recorded = Checkpoint::new(
+                Digested::precomputed(block, digest),
+                Some(finalization(&fixture.schemes, Epoch::new(2), digest)),
+            );
+            let recorder = plan(context.child("recorder"), "codec", Some(material.clone())).await;
+            recorder
+                .record(
+                    context.child("record"),
+                    Epoch::new(3),
+                    recorded.clone(),
+                    Epoch::new(3),
+                )
+                .await;
+            drop(recorder);
+
+            // The mock scheme's certificates decode without configuration.
+            let _: () = mocks::TestProvider::new(fixture.schemes[0].clone())
+                .certificate_codec_config_unbounded();
+            let reopened =
+                TestPlan::init_with_certificate_codec(context.child("reopened"), config("codec"), None, ())
+                    .await;
+            assert_state_sync(
+                reopened.resolve(context.child("resolve"), None).await,
+                &material,
+            );
+            assert_eq!(
+                reopened.checkpoint(Epoch::new(3)).await.as_ref(),
+                Some(&recorded)
+            );
         });
     }
 
