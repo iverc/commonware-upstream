@@ -11,7 +11,7 @@ use commonware_codec::Encode as _;
 use commonware_consensus::{
     marshal::core::{Mailbox as MarshalMailbox, Variant},
     simplex::{scheme::Scheme, types::Finalization},
-    types::Epoch,
+    types::{Epoch, Epocher as _, FixedEpocher, Height},
 };
 use commonware_cryptography::PublicKey;
 use commonware_macros::select_loop;
@@ -23,8 +23,8 @@ use rand_core::CryptoRng;
 use tracing::debug;
 
 /// Serving phase of the probe actor. It answers latest-finalization requests from the
-/// attached marshal and boundary requests from the attached plan, and sends no
-/// discovery requests.
+/// attached marshal and boundary requests from the attached plan, or from marshal when the
+/// plan never reached the boundary. It sends no discovery requests.
 pub(super) struct Service<E, S, V, B>
 where
     E: Spawner + CryptoRng + Clock + Metrics,
@@ -37,6 +37,7 @@ where
     pub(super) mailbox: ActorReceiver<Message<S, V>>,
     pub(super) marshal: MarshalMailbox<S, V>,
     pub(super) plan: Plan<S, V>,
+    pub(super) epocher: FixedEpocher,
     pub(super) blocker: B,
     pub(super) artifact: Option<ActorArtifact<S, V>>,
 }
@@ -134,25 +135,44 @@ where
         }
     }
 
-    /// Returns the finalization of the boundary block that introduces `epoch`, if this node
-    /// checkpointed the epoch with one.
+    /// Returns the finalization of the boundary block that introduces `epoch`.
+    ///
+    /// A checkpoint answers first. Without one, marshal answers (see
+    /// [`Self::marshal_boundary`]).
     async fn produce_finalization(
         &mut self,
         epoch: Epoch,
     ) -> Option<Finalization<S, V::Commitment>> {
-        self.plan
-            .checkpoint(epoch)
-            .await
-            .and_then(|checkpoint| checkpoint.finalization().cloned())
+        if let Some(checkpoint) = self.plan.checkpoint(epoch).await {
+            return checkpoint.finalization().cloned();
+        }
+        let height = self.marshal_boundary(epoch).await?;
+        self.marshal.get_finalization(height).await
     }
 
     /// Returns the boundary block that introduces `epoch` under the same conditions as
     /// [`Self::produce_finalization`].
     async fn produce_block(&mut self, epoch: Epoch) -> Option<V::Block> {
-        self.plan
-            .checkpoint(epoch)
-            .await
-            .filter(|checkpoint| checkpoint.finalization().is_some())
-            .map(|checkpoint| checkpoint.block())
+        if let Some(checkpoint) = self.plan.checkpoint(epoch).await {
+            return checkpoint
+                .finalization()
+                .is_some()
+                .then(|| checkpoint.block());
+        }
+        let height = self.marshal_boundary(epoch).await?;
+        self.marshal.get_finalization(height).await?;
+        self.marshal.get_block(height).await
+    }
+
+    /// Returns the height of the boundary block that introduces `epoch` if marshal serves it.
+    ///
+    /// Marshal serves a boundary only while the plan holds no checkpoint for `epoch` or a later
+    /// epoch, so the plan never reached it, as on a node that synchronized past it. A plan that
+    /// moved on evicted the boundary on purpose, so joiners sample a newer one.
+    async fn marshal_boundary(&mut self, epoch: Epoch) -> Option<Height> {
+        if self.plan.has_checkpoint_from(epoch).await {
+            return None;
+        }
+        self.epocher.last(epoch.previous()?)
     }
 }

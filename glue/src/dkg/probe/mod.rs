@@ -123,11 +123,13 @@
 //! marshal. A boundary finalization or block request for epoch `e` reads the plan's checkpoint for
 //! `e`. The orchestrator records that checkpoint when it enters `e` from its boundary block.
 //!
-//! The actor answers a boundary request only when that checkpoint holds the boundary finalization.
-//! The genesis checkpoint of epoch zero has none, a node that entered an epoch by state sync has no
-//! checkpoint for it, and marshal may hold a boundary block without its finalization, so the actor
-//! serves none of those epochs. It also answers nothing to a latest-finalization request while
-//! marshal has no finalization. [Marshal Retention](crate::dkg#marshal-retention) describes which
+//! The actor answers a boundary request from that checkpoint only when it holds the boundary
+//! finalization. The genesis checkpoint of epoch zero has none, so the actor serves no such epoch.
+//! A plan that holds no checkpoint for `e` or a later epoch never reached `e`, as on a node that
+//! entered `e` or a later epoch by state sync. The actor then answers from marshal when marshal holds
+//! both the boundary block and its finalization. A plan that holds a later checkpoint dropped the
+//! checkpoint for `e` on purpose, so the actor serves `e` from neither. The actor also answers nothing to a latest-finalization request while marshal
+//! has no finalization. [Marshal Retention](crate::dkg#marshal-retention) describes which
 //! peers can serve an epoch.
 //!
 //! # Message Sizes
@@ -2101,6 +2103,35 @@ mod tests {
             >(message, |_| None)
             .expect("an unknown epoch must not be a decoding error");
             assert!(response.is_none());
+        });
+    }
+
+    /// A source whose plan never reached an epoch's boundary serves it from marshal, so a
+    /// joiner resolves the epoch from a source that synchronized past the boundary.
+    #[test]
+    fn serves_marshal_boundary_without_checkpoint() {
+        let runner = deterministic::Runner::timed(Duration::from_secs(30));
+        runner.start(|mut context| async move {
+            let fixture = mocks::scheme_fixture_n(&mut context, 4);
+            let source = Source {
+                marshal: vec![Epoch::new(1)],
+                checkpoints: Vec::new(),
+            };
+            let mut harness =
+                Harness::start_source(&mut context, fixture, source, Epoch::zero(), None).await;
+            let subscription = harness.joiner.subscribe();
+            let target = harness.complete_target_sample();
+
+            // Only the source answers boundary requests, and it holds no checkpoint, so the
+            // artifact resolves from its marshal.
+            let artifact = subscription.await.expect("artifact must resolve");
+            assert_eq!(artifact.floor, target);
+            assert_artifact(
+                artifact,
+                &harness.boundary_finalization,
+                &harness.boundary_sharing,
+                &harness.participants,
+            );
         });
     }
 
