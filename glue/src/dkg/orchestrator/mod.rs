@@ -170,7 +170,10 @@ mod tests {
     use commonware_consensus::{
         Heightable, Reporter, Reporters,
         marshal::{self, Start as MarshalStart, resolver::p2p as marshal_resolver},
-        simplex::types::{Activity, Finalization, Finalize, Proposal},
+        simplex::{
+            self,
+            types::{Activity, Finalization, Finalize, Proposal},
+        },
         types::{Epoch, FixedEpocher, Height, Round, View, ViewDelta},
     };
     use commonware_cryptography::{
@@ -230,6 +233,9 @@ mod tests {
         /// Indices of nodes whose marshal backfill receiver drops every message,
         /// so they never serve fetches.
         deaf: HashSet<usize>,
+        /// If set, nodes start through [`Actor::start_with_engine`] and record the epoch of
+        /// every engine they start here. Otherwise they start through [`Actor::start`].
+        engines: Option<Arc<Mutex<Vec<Epoch>>>>,
     }
 
     struct Cluster {
@@ -378,6 +384,7 @@ mod tests {
                         oracle.manager(),
                         dealers,
                         layout.deaf.contains(&index),
+                        layout.engines.clone(),
                     )
                     .await,
                 );
@@ -424,6 +431,7 @@ mod tests {
                 self.oracle.manager(),
                 &fixture.participants,
                 false,
+                None,
             )
             .await;
         }
@@ -552,6 +560,7 @@ mod tests {
             manager: M,
             dealers: &[mocks::TestPublicKey],
             deaf: bool,
+            engines: Option<Arc<Mutex<Vec<Epoch>>>>,
         ) -> Self
         where
             M: Manager<PublicKey = mocks::TestPublicKey, Directory = Unit>,
@@ -684,7 +693,18 @@ mod tests {
                 .register(RESOLVER_CHANNEL, TEST_QUOTA)
                 .await
                 .expect("failed to register simplex resolver channel");
-            let orchestrator_handle = actor.start(votes, certificates, simplex_resolver);
+            let orchestrator_handle = match engines {
+                Some(engines) => actor.start_with_engine(
+                    votes,
+                    certificates,
+                    simplex_resolver,
+                    move |context, config, vote, certificate, resolver| {
+                        engines.lock().push(config.epoch);
+                        simplex::Engine::new(context, config).start(vote, certificate, resolver)
+                    },
+                ),
+                None => actor.start(votes, certificates, simplex_resolver),
+            };
 
             Self {
                 marshal,
@@ -1028,6 +1048,7 @@ mod tests {
                 mocks::FailingManager(oracle.manager()),
                 &fixture.participants,
                 false,
+                None,
             )
             .await;
 
@@ -1532,6 +1553,7 @@ mod tests {
             let layout = Layout {
                 dealers: Some(3),
                 deaf: HashSet::from([1, 2]),
+                engines: None,
             };
             let cluster = Cluster::start_with_layout(&mut context, &fixture, layout).await;
             let caught_up = wait_for_block(
@@ -1564,6 +1586,45 @@ mod tests {
             assert_eq!(stored.digest(), cluster.boundary.digest());
             assert_eq!(proposal.round.epoch(), Epoch::new(1));
             assert_eq!(proposal.parent.1, cluster.boundary.digest());
+        });
+    }
+
+    /// The application's function starts the engine of each epoch: every node calls it once
+    /// for epoch zero and once for epoch one, and the engines it starts propose in epoch one
+    /// on the boundary block.
+    #[test]
+    fn application_engine_runs_each_epoch() {
+        let runner = deterministic::Runner::default();
+        runner.start(|mut context| async move {
+            let fixture = mocks::scheme_fixture_n(&mut context, 4);
+            let engines = Arc::new(Mutex::new(Vec::new()));
+            let layout = Layout {
+                engines: Some(engines.clone()),
+                ..Layout::default()
+            };
+            let cluster = Cluster::start_with_fixture_state_sync_and_gate_epoch(
+                &mut context,
+                &fixture,
+                true,
+                None,
+                Epoch::new(1),
+                layout,
+            )
+            .await;
+
+            let proposal = wait_for_proposal(&context, &cluster.nodes, Epoch::new(1)).await;
+            assert_eq!(proposal.parent.1, cluster.boundary.digest());
+
+            let count = |epoch: Epoch| engines.lock().iter().filter(|&&e| e == epoch).count();
+            for _ in 0..50 {
+                if count(Epoch::new(1)) == 4 {
+                    break;
+                }
+                context.sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(count(Epoch::zero()), 4);
+            assert_eq!(count(Epoch::new(1)), 4);
+            assert_eq!(engines.lock().len(), 8);
         });
     }
 
