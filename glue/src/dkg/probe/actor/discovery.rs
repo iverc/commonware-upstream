@@ -265,6 +265,7 @@ where
             mailbox: self.mailbox,
             marshal,
             plan,
+            epocher: self.epocher,
             blocker: self.blocker,
             artifact: self.artifact,
         }
