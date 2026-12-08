@@ -772,6 +772,17 @@ where
         self.state.lock().await.checkpoints.get(&epoch).cloned()
     }
 
+    /// Returns whether the plan holds a checkpoint for `epoch` or a later epoch.
+    pub(crate) async fn has_checkpoint_from(&self, epoch: Epoch) -> bool {
+        self.state
+            .lock()
+            .await
+            .checkpoints
+            .range(epoch..)
+            .next()
+            .is_some()
+    }
+
     /// Durably records `checkpoint` for `epoch` and drops every other checkpoint for an epoch
     /// before `retained_from`, in storage and then in memory.
     ///
