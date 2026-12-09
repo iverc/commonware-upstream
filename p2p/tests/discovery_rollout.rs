@@ -227,6 +227,22 @@ where
     fn keyed(&self, name: &U::Name, suite: &U::Suite) -> bool {
         self.recorded.inner.keyed(name, suite)
     }
+
+    fn named_signature_cfg(&self) -> Option<<U::Signature as Read>::Cfg> {
+        self.recorded.inner.named_signature_cfg()
+    }
+
+    fn verify_named(
+        &self,
+        name: &U::Name,
+        namespace: &[u8],
+        message: &[u8],
+        signature: &U::Signature,
+    ) -> bool {
+        self.recorded
+            .inner
+            .verify_named(name, namespace, message, signature)
+    }
 }
 
 /// Handle that registers peer sets with a network on upgrader `U`.
