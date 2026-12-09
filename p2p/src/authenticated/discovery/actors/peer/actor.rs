@@ -1283,13 +1283,18 @@ mod tests {
                 .await
                 .map(|(_, _, sender, receiver)| (sender, receiver))
         });
+        let version = if name == signer.public_key() {
+            sake::Version::V1
+        } else {
+            sake::Version::V2(0)
+        };
         let remote = Sake {
             name,
             signer,
             kem: sake::X25519,
             synchrony_bound: Duration::from_secs(10),
             max_handshake_age: Duration::from_secs(10),
-            version: sake::Version::V1,
+            version,
         };
         let remote = Timeout::new(
             Cups::<_, ChaCha20Poly1305>::new(remote, cups::Version::V1),
