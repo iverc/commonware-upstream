@@ -30,6 +30,7 @@ type SupervisorMailbox<E, U> = Mailbox<
         <U as Upgrader>::Sender<StreamOf<E>, SinkOf<E>>,
         <U as Upgrader>::Receiver<StreamOf<E>, SinkOf<E>>,
         <U as Upgrader>::Name,
+        <U as Upgrader>::Suite,
     >,
 >;
 
@@ -153,7 +154,7 @@ where
                     debug!(?peer, ?ingress, "upgraded connection");
 
                     // Start peer to handle messages
-                    let _ = supervisor.spawn(connection, reservation);
+                    let _ = supervisor.spawn(connection, reservation, suite);
                 };
 
                 select! {
@@ -166,18 +167,18 @@ where
         });
     }
 
-    /// Start the dialer actor.
-    pub fn start(
+    /// Start the dialer actor. `G` is the signature of an address record.
+    pub fn start<G: Send + 'static>(
         mut self,
-        tracker: tracker::Mailbox<U::Name, U::Suite>,
+        tracker: tracker::Mailbox<U::Name, U::Suite, G>,
         supervisor: SupervisorMailbox<E, U>,
     ) -> Handle<()> {
         spawn_cell!(self.context, self.run(tracker, supervisor))
     }
 
-    async fn run(
+    async fn run<G: Send + 'static>(
         mut self,
-        tracker: tracker::Mailbox<U::Name, U::Suite>,
+        tracker: tracker::Mailbox<U::Name, U::Suite, G>,
         mut supervisor: SupervisorMailbox<E, U>,
     ) {
         let mut dial_deadline = self.context.current();
@@ -305,7 +306,7 @@ mod tests {
                 Releaser::new(releaser),
             );
             let (mut supervisor, _supervisor_rx) =
-                Mailbox::<spawner::Message<_, _, PublicKey>>::new(
+                Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
                     context.child("supervisor_mailbox"),
                     NZUsize!(1),
                 );
@@ -390,10 +391,11 @@ mod tests {
                 .collect();
 
             // Create a supervisor that just drops spawn messages
-            let (supervisor, mut supervisor_rx) = Mailbox::<spawner::Message<_, _, PublicKey>>::new(
-                context.child("supervisor_mailbox"),
-                NZUsize!(100),
-            );
+            let (supervisor, mut supervisor_rx) =
+                Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
+                    context.child("supervisor_mailbox"),
+                    NZUsize!(100),
+                );
             context
                 .child("supervisor")
                 .spawn(|_| async move { while supervisor_rx.recv().await.is_some() {} });
@@ -481,10 +483,11 @@ mod tests {
                 context.child("tracker_mailbox"),
                 NZUsize!(1024),
             );
-            let (supervisor, mut supervisor_rx) = Mailbox::<spawner::Message<_, _, PublicKey>>::new(
-                context.child("supervisor_mailbox"),
-                NZUsize!(100),
-            );
+            let (supervisor, mut supervisor_rx) =
+                Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
+                    context.child("supervisor_mailbox"),
+                    NZUsize!(100),
+                );
             context
                 .child("supervisor")
                 .spawn(|_| async move { while supervisor_rx.recv().await.is_some() {} });
@@ -571,10 +574,11 @@ mod tests {
                 .map(|i| PrivateKey::from_seed(i).public_key())
                 .collect();
 
-            let (supervisor, mut supervisor_rx) = Mailbox::<spawner::Message<_, _, PublicKey>>::new(
-                context.child("supervisor_mailbox"),
-                NZUsize!(100),
-            );
+            let (supervisor, mut supervisor_rx) =
+                Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
+                    context.child("supervisor_mailbox"),
+                    NZUsize!(100),
+                );
             context
                 .child("supervisor")
                 .spawn(|_| async move { while supervisor_rx.recv().await.is_some() {} });
@@ -659,10 +663,11 @@ mod tests {
                 context.child("tracker_mailbox"),
                 NZUsize!(1024),
             );
-            let (supervisor, mut supervisor_rx) = Mailbox::<spawner::Message<_, _, PublicKey>>::new(
-                context.child("supervisor_mailbox"),
-                NZUsize!(100),
-            );
+            let (supervisor, mut supervisor_rx) =
+                Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
+                    context.child("supervisor_mailbox"),
+                    NZUsize!(100),
+                );
             context
                 .child("supervisor")
                 .spawn(|_| async move { while supervisor_rx.recv().await.is_some() {} });
@@ -736,10 +741,11 @@ mod tests {
                 context.child("tracker_mailbox"),
                 NZUsize!(1024),
             );
-            let (supervisor, mut supervisor_rx) = Mailbox::<spawner::Message<_, _, PublicKey>>::new(
-                context.child("supervisor_mailbox"),
-                NZUsize!(100),
-            );
+            let (supervisor, mut supervisor_rx) =
+                Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
+                    context.child("supervisor_mailbox"),
+                    NZUsize!(100),
+                );
             context
                 .child("supervisor")
                 .spawn(|_| async move { while supervisor_rx.recv().await.is_some() {} });
