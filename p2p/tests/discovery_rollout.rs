@@ -220,8 +220,8 @@ where
         verified
     }
 
-    fn named(&self, name: &U::Name) -> Option<U::Suite> {
-        self.recorded.inner.named(name)
+    fn default_suite(&self, name: &U::Name) -> Option<U::Suite> {
+        self.recorded.inner.default_suite(name)
     }
 
     fn keyed(&self, name: &U::Name, suite: &U::Suite) -> bool {
