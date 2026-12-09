@@ -5,21 +5,21 @@ use commonware_utils::Array;
 use std::collections::VecDeque;
 
 /// Messages that can be processed by the spawner actor.
-pub enum Message<O: Sender, I: Receiver, P: Array, S> {
+pub enum Message<O: Sender, I: Receiver, N: Array, S> {
     /// Notify the spawner to create a new task for the given peer.
     Spawn {
         /// The peer's public key.
-        peer: P,
+        peer: N,
         /// The suite the connection was authenticated under.
         suite: S,
         /// The connection to the peer.
         connection: (O, I),
         /// The reservation for the peer.
-        reservation: Reservation<P>,
+        reservation: Reservation<N>,
     },
 }
 
-impl<P: Array, S, O: Sender, I: Receiver> UnreliablePolicy for Message<O, I, P, S> {
+impl<N: Array, S, O: Sender, I: Receiver> UnreliablePolicy for Message<O, I, N, S> {
     type Overflow = VecDeque<Self>;
 
     fn handle(_overflow: &mut Self::Overflow, _message: Self) -> bool {
@@ -30,7 +30,7 @@ impl<P: Array, S, O: Sender, I: Receiver> UnreliablePolicy for Message<O, I, P, 
     }
 }
 
-impl<P: Array, S: Send + 'static, O: Sender, I: Receiver> Mailbox<Message<O, I, P, S>> {
+impl<N: Array, S: Send + 'static, O: Sender, I: Receiver> Mailbox<Message<O, I, N, S>> {
     /// Send a message to the actor to spawn a new task for the given peer, whose connection was
     /// authenticated under `suite`.
     ///
@@ -39,7 +39,7 @@ impl<P: Array, S: Send + 'static, O: Sender, I: Receiver> Mailbox<Message<O, I, 
     pub fn spawn(
         &mut self,
         connection: (O, I),
-        reservation: Reservation<P>,
+        reservation: Reservation<N>,
         suite: S,
     ) -> Unreliable<Feedback> {
         self.0.enqueue(Message::Spawn {

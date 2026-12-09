@@ -51,11 +51,11 @@ type BitMap = commonware_utils::bitmap::BitMap<1>;
 
 /// Gives the configuration to read the signature of an [Info] from the name it carries, or the
 /// error that refuses a record naming that peer.
-pub type Signatures<C, R> = Arc<dyn Fn(&C) -> Result<R, Error> + Send + Sync>;
+pub type Signatures<N, R> = Arc<dyn Fn(&N) -> Result<R, Error> + Send + Sync>;
 
 /// Primary peers of each tracked peer set by set index, with the suite the set registers for
 /// each.
-pub type Sets<C, S> = BTreeMap<u64, Arc<Map<C, S>>>;
+pub type Sets<N, S> = BTreeMap<u64, Arc<Map<N, S>>>;
 
 /// Configuration for deserializing [Payload].
 ///
@@ -65,7 +65,7 @@ pub type Sets<C, S> = BTreeMap<u64, Arc<Map<C, S>>>;
 /// message the suite its peer set registers for the peer it names. A record of a `Peers`
 /// message is signed by the key its name is, and is read as a signature of that key.
 #[derive(Clone)]
-pub struct PayloadConfig<C, R> {
+pub struct PayloadConfig<N, R> {
     /// The maximum number of bits that can be sent in a `BitVec` message.
     pub max_bit_vec: u64,
 
@@ -86,14 +86,14 @@ pub struct PayloadConfig<C, R> {
     /// Index of the peer set of a `PeersAt` message and the configuration to read the signature
     /// of each of its records, from the name the record carries. `None` if the message is another
     /// payload or names a peer set that is not held.
-    pub peers_at: Option<(u64, Signatures<C, R>)>,
+    pub peers_at: Option<(u64, Signatures<N, R>)>,
 }
 
 /// Payload is the only allowed message format that can be sent between peers.
 ///
 /// `G` is the signature of an [Info].
 #[derive(Clone, Debug)]
-pub enum Payload<C: Array, G> {
+pub enum Payload<N: Array, G> {
     /// Arbitrary data sent between peers.
     Data(Data),
 
@@ -102,7 +102,7 @@ pub enum Payload<C: Array, G> {
     /// This must be the first message sent after connection establishment.
     /// The connection will be terminated if this message is not received first
     /// or if it is received more than once.
-    Greeting(Info<C, G>),
+    Greeting(Info<N, G>),
 
     /// Bit vector that represents the peers a peer knows about.
     ///
@@ -110,11 +110,11 @@ pub enum Payload<C: Array, G> {
     BitVec(BitVec),
 
     /// A vector of verifiable peer information, each [Info] signed by the key its name is.
-    Peers(Vec<Info<C, G>>),
+    Peers(Vec<Info<N, G>>),
 
     /// A vector of verifiable peer information for one peer set, each [Info] signed by the key
     /// that set gives the peer it names.
-    PeersAt(PeersAt<C, G>),
+    PeersAt(PeersAt<N, G>),
 }
 
 /// Returns an upper bound on the encoded size of any [Payload::Greeting], [Payload::BitVec],
@@ -128,12 +128,12 @@ pub enum Payload<C: Array, G> {
 /// # Panics
 ///
 /// Panics if the bound overflows a `usize`.
-pub fn max_gossip_size<C: Array>(
+pub fn max_gossip_size<N: Array>(
     max_bit_vec: u64,
     max_peers: usize,
     max_signature_size: usize,
 ) -> usize {
-    let info = Info::<C, ()>::max_encode_size(max_signature_size);
+    let info = Info::<N, ()>::max_encode_size(max_signature_size);
     let bit_vec = BitMap::max_encode_size(max_bit_vec)
         .checked_add(MAX_U64_VARINT_SIZE)
         .expect("bit vector size overflow");
@@ -163,7 +163,7 @@ pub fn peers_at(message: &(impl Buf + Clone)) -> Option<u64> {
     UInt::read(&mut message).ok().map(Into::into)
 }
 
-impl<C: Array, G: EncodeSize> EncodeSize for Payload<C, G> {
+impl<N: Array, G: EncodeSize> EncodeSize for Payload<N, G> {
     fn encode_size(&self) -> usize {
         (match self {
             Self::Data(data) => data.encode_size(),
@@ -175,7 +175,7 @@ impl<C: Array, G: EncodeSize> EncodeSize for Payload<C, G> {
     }
 }
 
-impl<C: Array, G: Write> Write for Payload<C, G> {
+impl<N: Array, G: Write> Write for Payload<N, G> {
     fn write(&self, buf: &mut impl BufMut) {
         match self {
             Self::Data(data) => {
@@ -202,11 +202,11 @@ impl<C: Array, G: Write> Write for Payload<C, G> {
     }
 }
 
-impl<C: Array, G: Read> Read for Payload<C, G>
+impl<N: Array, G: Read> Read for Payload<N, G>
 where
     G::Cfg: Clone,
 {
-    type Cfg = PayloadConfig<C, G::Cfg>;
+    type Cfg = PayloadConfig<N, G::Cfg>;
 
     fn read_cfg(buf: &mut impl Buf, cfg: &Self::Cfg) -> Result<Self, CodecError> {
         let PayloadConfig {
@@ -229,7 +229,7 @@ where
                     "Greeting",
                     "no signature configuration for the suite of the connection",
                 ))?;
-                let info = Info::<C, G>::read_cfg(buf, signature)?;
+                let info = Info::<N, G>::read_cfg(buf, signature)?;
                 Ok(Self::Greeting(info))
             }
             BIT_VEC_PREFIX => {
@@ -241,7 +241,7 @@ where
                     "Peers",
                     "peer names are not signing keys",
                 ))?;
-                let peers = Vec::<Info<C, G>>::read_cfg(
+                let peers = Vec::<Info<N, G>>::read_cfg(
                     buf,
                     &(RangeCfg::new(..=*max_peers), signature.clone()),
                 )?;
@@ -275,9 +275,9 @@ where
 // [Payload::PeersAt] is not generated: [PeersAt] is generated by itself, and the conformance
 // fixture of [Payload] pins the cases generated here.
 #[cfg(feature = "arbitrary")]
-impl<C: Array, G> arbitrary::Arbitrary<'_> for Payload<C, G>
+impl<N: Array, G> arbitrary::Arbitrary<'_> for Payload<N, G>
 where
-    C: for<'a> arbitrary::Arbitrary<'a>,
+    N: for<'a> arbitrary::Arbitrary<'a>,
     G: for<'a> arbitrary::Arbitrary<'a>,
 {
     fn arbitrary(u: &mut arbitrary::Unstructured<'_>) -> arbitrary::Result<Self> {
@@ -335,21 +335,21 @@ impl Read for BitVec {
 /// alone. The receiver reads and verifies each [Info] under the suite its own peer set at `index`
 /// registers for the peer the [Info] names.
 #[derive(Clone, Debug)]
-pub struct PeersAt<C: Array, G> {
+pub struct PeersAt<N: Array, G> {
     /// The index of the peer set the peers are of.
     pub index: u64,
 
     /// The peer information.
-    pub peers: Vec<Info<C, G>>,
+    pub peers: Vec<Info<N, G>>,
 }
 
-impl<C: Array, G: EncodeSize> EncodeSize for PeersAt<C, G> {
+impl<N: Array, G: EncodeSize> EncodeSize for PeersAt<N, G> {
     fn encode_size(&self) -> usize {
         UInt(self.index).encode_size() + self.peers.encode_size()
     }
 }
 
-impl<C: Array, G: Write> Write for PeersAt<C, G> {
+impl<N: Array, G: Write> Write for PeersAt<N, G> {
     fn write(&self, buf: &mut impl BufMut) {
         UInt(self.index).write(buf);
         self.peers.write(buf);
@@ -357,9 +357,9 @@ impl<C: Array, G: Write> Write for PeersAt<C, G> {
 }
 
 #[cfg(feature = "arbitrary")]
-impl<C: Array, G> arbitrary::Arbitrary<'_> for PeersAt<C, G>
+impl<N: Array, G> arbitrary::Arbitrary<'_> for PeersAt<N, G>
 where
-    C: for<'a> arbitrary::Arbitrary<'a>,
+    N: for<'a> arbitrary::Arbitrary<'a>,
     G: for<'a> arbitrary::Arbitrary<'a>,
 {
     fn arbitrary(u: &mut arbitrary::Unstructured<'_>) -> arbitrary::Result<Self> {
@@ -376,7 +376,7 @@ where
 /// relative to a suite: its signature must verify under the key that suite gives the peer named
 /// `public_key` ([Self::verify]). `G` is the signature.
 #[derive(Clone, Debug)]
-pub struct Info<C: Array, G> {
+pub struct Info<N: Array, G> {
     /// The ingress address of the peer (how to dial them).
     pub ingress: Ingress,
 
@@ -384,13 +384,13 @@ pub struct Info<C: Array, G> {
     pub timestamp: u64,
 
     /// The name of the peer.
-    pub public_key: C,
+    pub public_key: N,
 
     /// The peer's signature over the ingress and timestamp.
     pub signature: G,
 }
 
-impl<C: Array, G> Info<C, G> {
+impl<N: Array, G> Info<N, G> {
     /// Returns an upper bound on the encoded size of any [Info] whose signature encodes to at
     /// most `max_signature_size` bytes.
     ///
@@ -399,7 +399,7 @@ impl<C: Array, G> Info<C, G> {
     /// Panics if the bound overflows a `usize`.
     pub const fn max_encode_size(max_signature_size: usize) -> usize {
         let fields = (Ingress::MAX_ENCODE_SIZE + MAX_U64_VARINT_SIZE)
-            .checked_add(C::SIZE)
+            .checked_add(N::SIZE)
             .expect("record size overflow");
         fields
             .checked_add(max_signature_size)
@@ -408,7 +408,7 @@ impl<C: Array, G> Info<C, G> {
 
     /// Returns whether the signature verifies under the key `suite` gives the peer named
     /// `public_key`.
-    pub fn verify<S, K: Keys<C, S, G> + ?Sized>(
+    pub fn verify<S, K: Keys<N, S, G> + ?Sized>(
         &self,
         keys: &K,
         suite: &S,
@@ -426,7 +426,7 @@ impl<C: Array, G> Info<C, G> {
     /// Sign the [Info] message with the supplied identity and signing function.
     #[cfg(test)]
     pub fn sign(
-        public_key: C,
+        public_key: N,
         namespace: &[u8],
         ingress: impl Into<Ingress>,
         timestamp: u64,
@@ -443,7 +443,7 @@ impl<C: Array, G> Info<C, G> {
     }
 }
 
-impl<C: Array, G: EncodeSize> EncodeSize for Info<C, G> {
+impl<N: Array, G: EncodeSize> EncodeSize for Info<N, G> {
     fn encode_size(&self) -> usize {
         self.ingress.encode_size()
             + UInt(self.timestamp).encode_size()
@@ -452,7 +452,7 @@ impl<C: Array, G: EncodeSize> EncodeSize for Info<C, G> {
     }
 }
 
-impl<C: Array, G: Write> Write for Info<C, G> {
+impl<N: Array, G: Write> Write for Info<N, G> {
     fn write(&self, buf: &mut impl BufMut) {
         self.ingress.write(buf);
         UInt(self.timestamp).write(buf);
@@ -461,16 +461,16 @@ impl<C: Array, G: Write> Write for Info<C, G> {
     }
 }
 
-impl<C: Array, G: Read> Info<C, G> {
+impl<N: Array, G: Read> Info<N, G> {
     /// Reads an [Info] whose signature is read with the configuration `cfg` gives for the name
     /// it carries.
     fn read_named(
         buf: &mut impl Buf,
-        cfg: impl FnOnce(&C) -> Result<G::Cfg, CodecError>,
+        cfg: impl FnOnce(&N) -> Result<G::Cfg, CodecError>,
     ) -> Result<Self, CodecError> {
         let ingress = Ingress::read(buf)?;
         let timestamp = UInt::read(buf)?.into();
-        let public_key = C::read(buf)?;
+        let public_key = N::read(buf)?;
         let signature = G::read_cfg(buf, &cfg(&public_key)?)?;
         Ok(Self {
             ingress,
@@ -481,7 +481,7 @@ impl<C: Array, G: Read> Info<C, G> {
     }
 }
 
-impl<C: Array, G: Read> Read for Info<C, G> {
+impl<N: Array, G: Read> Read for Info<N, G> {
     type Cfg = G::Cfg;
 
     fn read_cfg(buf: &mut impl Buf, cfg: &Self::Cfg) -> Result<Self, CodecError> {
@@ -490,9 +490,9 @@ impl<C: Array, G: Read> Read for Info<C, G> {
 }
 
 #[cfg(feature = "arbitrary")]
-impl<C: Array, G> arbitrary::Arbitrary<'_> for Info<C, G>
+impl<N: Array, G> arbitrary::Arbitrary<'_> for Info<N, G>
 where
-    C: for<'a> arbitrary::Arbitrary<'a>,
+    N: for<'a> arbitrary::Arbitrary<'a>,
     G: for<'a> arbitrary::Arbitrary<'a>,
 {
     fn arbitrary(u: &mut arbitrary::Unstructured<'_>) -> arbitrary::Result<Self> {
@@ -512,22 +512,22 @@ where
 
 /// Signs and verifies address records under the key a suite gives a peer.
 ///
-/// Every discovery [Upgrader] does, for its names `C`, suites `S` and signatures `G`.
-pub trait Keys<C, S, G>: Send + Sync + 'static {
+/// Every discovery [Upgrader] does, for its names `N`, suites `S` and signatures `G`.
+pub trait Keys<N, S, G>: Send + Sync + 'static {
     /// Signs `message` in `namespace` with the local key of the configuration `suite` selects,
     /// or returns `None` if there is none.
     fn sign(&self, suite: &S, namespace: &[u8], message: &[u8]) -> Option<G>;
 
     /// Returns whether `signature` verifies `message` in `namespace` under the key `suite`
     /// gives the peer named `name`.
-    fn verify(&self, name: &C, suite: &S, namespace: &[u8], message: &[u8], signature: &G) -> bool;
+    fn verify(&self, name: &N, suite: &S, namespace: &[u8], message: &[u8], signature: &G) -> bool;
 
     /// Returns whether a signature made under `suite` can be read ([Records::signature_cfg]).
     fn supports(&self, suite: &S) -> bool;
 
     /// Returns whether the key `suite` gives the peer named `name` is `name` itself
     /// ([Records::keyed]).
-    fn keyed(&self, name: &C, suite: &S) -> bool;
+    fn keyed(&self, name: &N, suite: &S) -> bool;
 }
 
 impl<U: Upgrader> Keys<U::Name, U::Suite, U::Signature> for U {
@@ -556,9 +556,9 @@ impl<U: Upgrader> Keys<U::Name, U::Suite, U::Signature> for U {
 }
 
 /// The local node's address, attested once and signed for a suite on demand.
-pub struct Myself<C: Array, S, G> {
+pub struct Myself<N: Array, S, G> {
     /// The local name.
-    pub public_key: C,
+    pub public_key: N,
 
     /// The address other peers dial the local node at.
     pub ingress: Ingress,
@@ -570,13 +570,13 @@ pub struct Myself<C: Array, S, G> {
     pub namespace: Vec<u8>,
 
     /// Signs and verifies the record.
-    pub keys: Arc<dyn Keys<C, S, G>>,
+    pub keys: Arc<dyn Keys<N, S, G>>,
 }
 
-impl<C: Array, S: 'static, G: 'static> Myself<C, S, G> {
+impl<N: Array, S: 'static, G: 'static> Myself<N, S, G> {
     /// Returns the local record signed with the local key of the configuration `suite` selects,
     /// or `None` if no local signing key is available for the suite.
-    pub fn sign(&self, suite: &S) -> Option<Info<C, G>> {
+    pub fn sign(&self, suite: &S) -> Option<Info<N, G>> {
         let message = (self.ingress.clone(), self.timestamp).encode();
         let signature = self.keys.sign(suite, &self.namespace, &message)?;
         Some(Info {
@@ -589,14 +589,14 @@ impl<C: Array, S: 'static, G: 'static> Myself<C, S, G> {
 
     /// Returns the local record signed for `suite` if it verifies under the key `suite` gives the
     /// local name, as every peer that registers `suite` for the local node checks.
-    pub fn attest(&self, suite: &S) -> Option<Info<C, G>> {
+    pub fn attest(&self, suite: &S) -> Option<Info<N, G>> {
         self.sign(suite)
             .filter(|info| info.verify(self.keys.as_ref(), suite, &self.namespace))
     }
 
     /// Returns the address of the holder of `signer`, named by its key, attested at `timestamp`.
     #[cfg(test)]
-    pub(crate) fn keyed<P: Signer<PublicKey = C, Signature = G>>(
+    pub(crate) fn keyed<P: Signer<PublicKey = N, Signature = G>>(
         signer: P,
         namespace: &[u8],
         ingress: impl Into<Ingress>,
@@ -612,7 +612,7 @@ impl<C: Array, S: 'static, G: 'static> Myself<C, S, G> {
     }
 }
 
-impl<C: Array, S, G> Clone for Myself<C, S, G> {
+impl<N: Array, S, G> Clone for Myself<N, S, G> {
     fn clone(&self) -> Self {
         Self {
             public_key: self.public_key.clone(),
@@ -624,7 +624,7 @@ impl<C: Array, S, G> Clone for Myself<C, S, G> {
     }
 }
 
-impl<C: Array, S, G> fmt::Debug for Myself<C, S, G> {
+impl<N: Array, S, G> fmt::Debug for Myself<N, S, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Myself")
             .field("public_key", &self.public_key)

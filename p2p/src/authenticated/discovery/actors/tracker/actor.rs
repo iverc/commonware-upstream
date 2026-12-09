@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use tracing::debug;
 
 /// The tracker actor that manages peer discovery and connection reservations.
-pub struct Actor<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S, G> {
+pub struct Actor<E: Spawner + Rng + Clock + RuntimeMetrics, N: Array, S, G> {
     context: ContextCell<E>,
 
     /// The maximum number of peer address records allowed in a single message.
@@ -40,34 +40,34 @@ pub struct Actor<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S, G> {
     ///
     /// We use this to support sending a [`Message::Release`] message to the actor
     /// during [`Drop`].
-    receiver: mailbox::Receiver<Message<C, S, G>>,
+    receiver: mailbox::Receiver<Message<N, S, G>>,
 
     /// Tracks peer sets and peer connectivity information.
-    directory: Directory<E, C, S, G>,
+    directory: Directory<E, N, S, G>,
 
     /// Set when a peer connects and cleared when it is killed or released.
-    mailboxes: HashMap<C, peer::Mailbox<C, S, G>>,
+    mailboxes: HashMap<N, peer::Mailbox<N, S, G>>,
 
     /// Maps a peer's public key to the mailbox of a connection that replaces its current one.
     /// Moved to `mailboxes` when the current connection is released.
-    replacements: HashMap<C, peer::Mailbox<C, S, G>>,
+    replacements: HashMap<N, peer::Mailbox<N, S, G>>,
 
     /// Subscribers to peer set updates.
-    subscribers: Vec<mpsc::UnboundedSender<PeerSetUpdate<C>>>,
+    subscribers: Vec<mpsc::UnboundedSender<PeerSetUpdate<N>>>,
 
     /// Subscribers to the set of blocked peers.
-    blocked_subscribers: Vec<ring::Sender<Set<C>>>,
+    blocked_subscribers: Vec<ring::Sender<Set<N>>>,
 }
 
-impl<E, C, S, G> Actor<E, C, S, G>
+impl<E, N, S, G> Actor<E, N, S, G>
 where
     E: Spawner + Rng + Clock + RuntimeMetrics,
-    C: Array,
+    N: Array,
     S: Suite,
     G: Clone + Encode + Send + Sync + 'static,
 {
     /// Create a new tracker [Actor] from the given `context` and `cfg`.
-    pub fn new(context: E, cfg: Config<C, S, G>) -> (Self, Mailbox<C, S, G>, Oracle<C, S>) {
+    pub fn new(context: E, cfg: Config<N, S, G>) -> (Self, Mailbox<N, S, G>, Oracle<N, S>) {
         let public_key = cfg.myself.public_key.clone();
 
         // General initialization
@@ -142,7 +142,7 @@ where
     }
 
     /// Handle a [`Message`].
-    fn handle_msg(&mut self, msg: Message<C, S, G>) {
+    fn handle_msg(&mut self, msg: Message<N, S, G>) {
         match msg {
             Message::Register { index, peers } => {
                 // Attempt to update peer set membership.
@@ -350,7 +350,7 @@ where
     }
 
     /// Returns the mailbox registered for the connection of the peer that reservation `id` holds.
-    fn mailbox(&self, public_key: &C, id: u64) -> Option<peer::Mailbox<C, S, G>> {
+    fn mailbox(&self, public_key: &N, id: u64) -> Option<peer::Mailbox<N, S, G>> {
         let mailboxes = match self.directory.slot(public_key, id)? {
             Slot::Session => &self.mailboxes,
             Slot::Replacement => &self.replacements,
@@ -359,7 +359,7 @@ where
     }
 
     /// Closes the connection of the peer that reservation `id` holds, and no other.
-    fn close(&mut self, public_key: &C, id: u64) {
+    fn close(&mut self, public_key: &N, id: u64) {
         let mailboxes = match self.directory.slot(public_key, id) {
             Some(Slot::Session) => &mut self.mailboxes,
             Some(Slot::Replacement) => &mut self.replacements,
@@ -371,7 +371,7 @@ where
     }
 
     /// Closes the connections of a peer that the directory no longer allows.
-    fn teardown(&mut self, public_key: &C) {
+    fn teardown(&mut self, public_key: &N) {
         let teardown = self.directory.teardown(public_key);
         if teardown.session
             && let Some(peer) = self.mailboxes.remove(public_key)
@@ -386,7 +386,7 @@ where
     }
 
     /// Closes every connection of a peer.
-    fn kill_peer(&mut self, public_key: &C) {
+    fn kill_peer(&mut self, public_key: &N) {
         for mailboxes in [&mut self.mailboxes, &mut self.replacements] {
             if let Some(peer) = mailboxes.remove(public_key) {
                 peer.kill();

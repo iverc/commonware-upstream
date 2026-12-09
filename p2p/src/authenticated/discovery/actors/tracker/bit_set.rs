@@ -7,23 +7,23 @@ type BitMap = commonware_utils::bitmap::BitMap<1>;
 /// Ordered list of peers with a bitmap of gossip knowledge per slot.
 ///
 /// This is distinct from [`commonware_utils::ordered::Set`], which is only the ordered keys.
-pub struct BitSet<P: Array> {
+pub struct BitSet<N: Array> {
     /// The list of peers, sorted and deduplicated.
-    ordered: OrderedSet<P>,
+    ordered: OrderedSet<N>,
 
     /// For each peer, whether I know their peer info or not.
     knowledge: BitMap,
 }
 
-impl<P: Array> BitSet<P> {
+impl<N: Array> BitSet<N> {
     /// Creates a new [BitSet] for the given index.
-    pub fn new(ordered: OrderedSet<P>) -> Self {
+    pub fn new(ordered: OrderedSet<N>) -> Self {
         let knowledge = BitMap::zeroes(ordered.len() as u64);
         Self { ordered, knowledge }
     }
 
     /// Marks the given peer as known or unknown.
-    pub fn update(&mut self, peer: &P, known: bool) -> bool {
+    pub fn update(&mut self, peer: &N, known: bool) -> bool {
         if let Some(idx) = self.ordered.position(peer) {
             self.knowledge.set(idx as u64, known);
             return true;
@@ -51,25 +51,25 @@ impl<P: Array> BitSet<P> {
     }
 }
 
-impl<'a, P: Array> IntoIterator for &'a BitSet<P> {
-    type Item = &'a P;
-    type IntoIter = std::slice::Iter<'a, P>;
+impl<'a, N: Array> IntoIterator for &'a BitSet<N> {
+    type Item = &'a N;
+    type IntoIter = std::slice::Iter<'a, N>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.ordered.iter()
     }
 }
 
-impl<P: Array> std::ops::Index<usize> for BitSet<P> {
-    type Output = P;
+impl<N: Array> std::ops::Index<usize> for BitSet<N> {
+    type Output = N;
 
     fn index(&self, index: usize) -> &Self::Output {
         &self.ordered[index]
     }
 }
 
-impl<P: Array> Deref for BitSet<P> {
-    type Target = OrderedSet<P>;
+impl<N: Array> Deref for BitSet<N> {
+    type Target = OrderedSet<N>;
 
     fn deref(&self) -> &Self::Target {
         &self.ordered

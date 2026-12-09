@@ -8,23 +8,23 @@ use std::{collections::VecDeque, fmt, num::NonZeroUsize, sync::Arc};
 ///
 /// `S` is the suite a peer set registers for a peer, and `G` the signature of an address record.
 #[derive(Clone, Debug)]
-pub enum Message<C: Array, S, G> {
+pub enum Message<N: Array, S, G> {
     /// Send a bit vector to the peer, with the primary peers of every tracked peer set and the
     /// suite each set registers for them. A [types::PeersAt] the connection receives from then on
     /// is read against the set it names among them.
-    BitVec(types::BitVec, Arc<types::Sets<C, S>>),
+    BitVec(types::BitVec, Arc<types::Sets<N, S>>),
 
     /// Send a list of [types::Info] to the peer, each signed by the key its name is.
-    Peers(Vec<types::Info<C, G>>),
+    Peers(Vec<types::Info<N, G>>),
 
     /// Send a list of [types::Info] for one peer set to the peer.
-    PeersAt(types::PeersAt<C, G>),
+    PeersAt(types::PeersAt<N, G>),
 
     /// Kill the peer actor.
     Kill,
 }
 
-impl<C: Array, S, G> UnreliablePolicy for Message<C, S, G> {
+impl<N: Array, S, G> UnreliablePolicy for Message<N, S, G> {
     type Overflow = VecDeque<Self>;
 
     fn handle(overflow: &mut Self::Overflow, message: Self) -> bool {
@@ -38,26 +38,26 @@ impl<C: Array, S, G> UnreliablePolicy for Message<C, S, G> {
     }
 }
 
-pub struct Mailbox<C: Array, S, G>(mailbox::UnreliableSender<Message<C, S, G>>);
+pub struct Mailbox<N: Array, S, G>(mailbox::UnreliableSender<Message<N, S, G>>);
 
-impl<C: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<C, S, G> {
+impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
     pub fn new(
         metrics: impl Metrics,
         size: NonZeroUsize,
-    ) -> (Self, mailbox::UnreliableReceiver<Message<C, S, G>>) {
+    ) -> (Self, mailbox::UnreliableReceiver<Message<N, S, G>>) {
         let (sender, receiver) = mailbox::new_unreliable(metrics, size);
         (Self(sender), receiver)
     }
 
-    pub fn bit_vec(&self, bit_vec: types::BitVec, sets: Arc<types::Sets<C, S>>) {
+    pub fn bit_vec(&self, bit_vec: types::BitVec, sets: Arc<types::Sets<N, S>>) {
         let _ = self.0.enqueue(Message::BitVec(bit_vec, sets));
     }
 
-    pub fn peers(&self, peers: Vec<types::Info<C, G>>) {
+    pub fn peers(&self, peers: Vec<types::Info<N, G>>) {
         let _ = self.0.enqueue(Message::Peers(peers));
     }
 
-    pub fn peers_at(&self, peers: types::PeersAt<C, G>) {
+    pub fn peers_at(&self, peers: types::PeersAt<N, G>) {
         let _ = self.0.enqueue(Message::PeersAt(peers));
     }
 
@@ -66,13 +66,13 @@ impl<C: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<C, S, G> {
     }
 }
 
-impl<C: Array, S, G> Clone for Mailbox<C, S, G> {
+impl<N: Array, S, G> Clone for Mailbox<N, S, G> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
-impl<C: Array, S, G> fmt::Debug for Mailbox<C, S, G> {
+impl<N: Array, S, G> fmt::Debug for Mailbox<N, S, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Mailbox").finish()
     }

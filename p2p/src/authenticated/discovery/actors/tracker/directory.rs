@@ -29,7 +29,7 @@ use std::{
 use tracing::{debug, warn};
 
 /// Primary [`BitSet`] and secondary ordered [`OrderedSet`] at one peer set index.
-type PeerSetsAtIndex<C> = PeerSetsAtIndexBase<BitSet<C>, OrderedSet<C>>;
+type PeerSetsAtIndex<N> = PeerSetsAtIndexBase<BitSet<N>, OrderedSet<N>>;
 
 /// Configuration for the [Directory].
 pub struct Config {
@@ -54,11 +54,11 @@ pub struct Config {
 }
 
 /// Represents a collection of records for all peers.
-pub struct Directory<E: Rng + Clock + RuntimeMetrics, C: Array, S, G> {
+pub struct Directory<E: Rng + Clock + RuntimeMetrics, N: Array, S, G> {
     context: E,
 
     /// The local node's address, signed for a suite on demand.
-    myself: Myself<C, S, G>,
+    myself: Myself<N, S, G>,
 
     /// Whether private IPs are connectable.
     allow_private_ips: bool,
@@ -80,37 +80,37 @@ pub struct Directory<E: Rng + Clock + RuntimeMetrics, C: Array, S, G> {
     peer_connection_cooldown: Duration,
 
     /// The records of all peers.
-    peers: HashMap<C, Record<C, S, G>>,
+    peers: HashMap<N, Record<N, S, G>>,
 
     /// Primary and secondary peer sets indexed by peer set ID.
     ///
     /// Secondaries do not participate in BitVec knowledge gossip; they are stored as plain
     /// ordered sets (same type as [`TrackedPeers::secondary`]).
-    peer_sets: BTreeMap<u64, PeerSetsAtIndex<C>>,
+    peer_sets: BTreeMap<u64, PeerSetsAtIndex<N>>,
 
     /// Primary peers of each set in [Self::peer_sets], with the suite the set registers for each.
     ///
     /// A connection that sends a bit vector holds these sets as they are then, to read the
     /// [types::PeersAt] it gets in reply against the set each names. Tracking a set replaces the
     /// map and leaves the ones connections hold as they are.
-    suites: Arc<types::Sets<C, S>>,
+    suites: Arc<types::Sets<N, S>>,
 
     /// Tracks blocked peers and their unblock time. This is the source of truth for
     /// whether a peer is blocked, persisting even if the peer record is deleted.
-    blocked: PrioritySet<C, SystemTime>,
+    blocked: PrioritySet<N, SystemTime>,
 
     /// The releaser for the tracker actor.
-    releaser: Releaser<C>,
+    releaser: Releaser<N>,
 
     /// Number of reservations granted. Used as the next reservation ID.
     reservations: u64,
 
     /// The metrics for the records.
-    metrics: Metrics<C>,
+    metrics: Metrics<N>,
 }
 
-impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + 'static>
-    Directory<E, C, S, G>
+impl<E: Spawner + Rng + Clock + RuntimeMetrics, N: Array, S: Suite, G: Clone + 'static>
+    Directory<E, N, S, G>
 {
     /// Create a new set of records using the given bootstrappers and local node information.
     ///
@@ -120,10 +120,10 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// suite for good, unless both give the bootstrapper the key its name is ([Record::refute]).
     pub fn init(
         context: E,
-        bootstrappers: Vec<(C, Ingress, Option<S>)>,
-        myself: Myself<C, S, G>,
+        bootstrappers: Vec<(N, Ingress, Option<S>)>,
+        myself: Myself<N, S, G>,
         cfg: Config,
-        releaser: Releaser<C>,
+        releaser: Releaser<N>,
     ) -> Self {
         // Create the list of peers and add the bootstrappers.
         let mut peers = HashMap::new();
@@ -162,7 +162,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     ///
     /// Returns `true` if this released the peer's connection, and `false` if it released a
     /// replacement. A replacement left behind becomes the peer's connection.
-    pub fn release(&mut self, metadata: Metadata<C>, id: u64) -> bool {
+    pub fn release(&mut self, metadata: Metadata<N>, id: u64) -> bool {
         let peer = metadata.public_key();
         let Some(record) = self.peers.get_mut(peer) else {
             return false;
@@ -192,13 +192,13 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
 
     /// Returns which of the peer's connections reservation `id` holds, or `None` if the peer
     /// does not hold it.
-    pub fn slot(&self, peer: &C, id: u64) -> Option<Slot> {
+    pub fn slot(&self, peer: &N, id: u64) -> Option<Slot> {
         self.peers.get(peer)?.slot(id)
     }
 
     /// Returns whether the peer's session and replacement must be closed because the peer is
     /// blocked or not tracked, or because the connection is stale.
-    pub fn teardown(&self, peer: &C) -> Teardown {
+    pub fn teardown(&self, peer: &N) -> Teardown {
         if self.is_blocked(peer) {
             return Teardown::ALL;
         }
@@ -214,7 +214,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// # Panics
     ///
     /// Panics if the peer has no record or if the peer has no reserved connection.
-    pub fn connect(&mut self, peer: &C, dialer: bool) -> ConnectResult {
+    pub fn connect(&mut self, peer: &N, dialer: bool) -> ConnectResult {
         let record = self.peers.get_mut(peer).unwrap();
         let result = record.connect();
         if result == ConnectResult::Rejected {
@@ -240,7 +240,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// records.
     ///
     /// A record whose suite the peer is no longer accepted under is dropped.
-    pub fn update_peers(&mut self, infos: Vec<(types::Info<C, G>, S)>) {
+    pub fn update_peers(&mut self, infos: Vec<(types::Info<N, G>, S)>) {
         for (info, suite) in infos {
             // Update peer address
             //
@@ -267,7 +267,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     ///
     /// A record is kept under every suite its peer is accepted under that gives the peer the key
     /// its name is ([types::Keys::keyed]). A record of a peer with no such suite is dropped.
-    pub fn update_named(&mut self, infos: Vec<types::Info<C, G>>) {
+    pub fn update_named(&mut self, infos: Vec<types::Info<N, G>>) {
         for info in infos {
             let peer = info.public_key.clone();
             let Some(record) = self.peers.get_mut(&peer) else {
@@ -305,8 +305,8 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     pub fn track(
         &mut self,
         index: u64,
-        peers: TrackedPeers<OrderedMap<C, S>>,
-    ) -> Option<OrderedSet<C>> {
+        peers: TrackedPeers<OrderedMap<N, S>>,
+    ) -> Option<OrderedSet<N>> {
         // Check if peer set already exists
         if self.peer_sets.contains_key(&index) {
             warn!(index, "peer set already exists");
@@ -322,7 +322,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
         }
 
         // Peers in both primary and secondary are stored as primary only.
-        let secondary_deduped: OrderedSet<C> = OrderedSet::from_iter_dedup(
+        let secondary_deduped: OrderedSet<N> = OrderedSet::from_iter_dedup(
             peers
                 .secondary
                 .iter()
@@ -361,7 +361,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
             }
             record.increment_secondary();
         }
-        let registered: Vec<C> = peers
+        let registered: Vec<N> = peers
             .primary
             .iter()
             .chain(secondary_deduped.iter())
@@ -411,7 +411,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     ///
     /// Called whenever an input of [Record::want] changes: a record is stored or dropped, the
     /// connection or the count of failed dials changes, or a set is tracked or evicted.
-    fn update_knowledge(&mut self, peer: &C) {
+    fn update_knowledge(&mut self, peer: &N) {
         let Some(record) = self.peers.get(peer) else {
             return;
         };
@@ -432,7 +432,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     }
 
     /// Gets the peer set (primary and secondary) at the given index.
-    pub fn get_peer_set(&self, index: u64) -> Option<TrackedPeers<OrderedSet<C>>> {
+    pub fn get_peer_set(&self, index: u64) -> Option<TrackedPeers<OrderedSet<N>>> {
         let entry = self.peer_sets.get(&index)?;
         Some(TrackedPeers::new(
             entry.primary.deref().clone(),
@@ -446,7 +446,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     }
 
     /// Returns a [`PeerSetUpdate`] for the latest peer set (by id), if any.
-    pub fn latest_update(&self) -> Option<PeerSetUpdate<C>> {
+    pub fn latest_update(&self) -> Option<PeerSetUpdate<N>> {
         let index = self.latest_set_index()?;
         Some(PeerSetUpdate {
             index,
@@ -461,7 +461,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// another suite is dialed again to replace that connection. Returns `None` if the peer
     /// is no longer dialable or cannot be reserved. The dialer works from a [Self::dialable]
     /// snapshot that may predate changes to the peer's record.
-    pub fn dial(&mut self, peer: &C) -> Option<(Reservation<C>, S)> {
+    pub fn dial(&mut self, peer: &N) -> Option<(Reservation<N>, S)> {
         let record = self.peers.get(peer)?;
 
         // Only an unavailable peer is refused here because the reservation enforces the cooldown.
@@ -478,7 +478,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// Attempt to reserve a peer for the listener after a handshake under `suite`.
     ///
     /// Returns `Some` on success, `None` otherwise.
-    pub fn listen(&mut self, peer: &C, suite: S) -> Option<Reservation<C>> {
+    pub fn listen(&mut self, peer: &N, suite: S) -> Option<Reservation<N>> {
         // Re-check the suite when reserving. The handshake's earlier acceptability check may be
         // stale if the suite was evicted. The reservation enforces the cooldown and counts a
         // reservation it turns down for it.
@@ -490,7 +490,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
 
     /// Returns a [types::BitVec] for a random peer set, with the primary peers of every tracked
     /// set and the suite each set registers for them.
-    pub fn get_random_bit_vec(&mut self) -> Option<(types::BitVec, Arc<types::Sets<C, S>>)> {
+    pub fn get_random_bit_vec(&mut self) -> Option<(types::BitVec, Arc<types::Sets<N, S>>)> {
         let (&index, entry) = self.peer_sets.iter().choose(&mut self.context)?;
         let bit_vec = types::BitVec {
             index,
@@ -500,7 +500,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     }
 
     /// Returns `true` if the peer is actively blocked (entry exists and has not expired).
-    fn is_blocked(&self, peer: &C) -> bool {
+    fn is_blocked(&self, peer: &N) -> bool {
         self.blocked
             .get(peer)
             .is_some_and(|t| t > self.context.current())
@@ -512,7 +512,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// when they are later added to a peer set.
     ///
     /// Returns `true` if the peer was newly blocked.
-    pub fn block(&mut self, peer: &C) -> bool {
+    pub fn block(&mut self, peer: &N) -> bool {
         // Already blocked
         if self.is_blocked(peer) {
             return false;
@@ -543,7 +543,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// Same overlap rule as each stored set and as [`crate::Provider::subscribe`] documents for
     /// [`PeerSetUpdate::all`]: a peer with any primary membership is listed only under `primary`,
     /// even if they also appear as secondary in another tracked set.
-    pub fn all(&self) -> TrackedPeers<OrderedSet<C>> {
+    pub fn all(&self) -> TrackedPeers<OrderedSet<N>> {
         let mut primary = Vec::new();
         let mut secondary = Vec::new();
         for (k, record) in &self.peers {
@@ -564,7 +564,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     ///
     /// The connection ran the configuration `suite` selects, so the peer verifies the record under
     /// the key it registers for the local node with that configuration.
-    pub fn greeting(&self, suite: &S) -> Option<Info<C, G>> {
+    pub fn greeting(&self, suite: &S) -> Option<Info<N, G>> {
         self.myself.sign(suite)
     }
 
@@ -573,7 +573,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// Each record shared is one verified under the suite the bit vector's set registers for its
     /// peer, and comes with whether that suite gives the peer the key its name is
     /// ([types::Keys::keyed]). Returns `None` if the bit vector is malformed.
-    pub fn infos(&mut self, bit_vec: &types::BitVec) -> Option<Vec<(types::Info<C, G>, bool)>> {
+    pub fn infos(&mut self, bit_vec: &types::BitVec) -> Option<Vec<(types::Info<N, G>, bool)>> {
         let Some(suites) = self.suites.get(&bit_vec.index).cloned() else {
             // Don't consider unknown indices as errors, just ignore them.
             debug!(index = bit_vec.index, "requested peer set not found");
@@ -622,7 +622,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
 
     /// Returns the local record for `suite`, signed and checked under `suite` the first time it is
     /// asked for, or `None` if the handshake gives no record that verifies under it.
-    fn attested(&mut self, suite: &S) -> Option<Info<C, G>> {
+    fn attested(&mut self, suite: &S) -> Option<Info<N, G>> {
         let myself = &self.myself;
         let record = self.peers.get_mut(&myself.public_key)?;
         record.attested(suite, || {
@@ -637,12 +637,12 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// Returns true if the peer is eligible for connection.
     ///
     /// A peer is eligible if it is in a peer set (or is persistent), not blocked, and not ourselves.
-    pub fn eligible(&self, peer: &C) -> bool {
+    pub fn eligible(&self, peer: &N) -> bool {
         !self.is_blocked(peer) && self.peers.get(peer).is_some_and(|r| r.eligible())
     }
 
     /// Returns dialable peers and the next time another peer may become dialable.
-    pub fn dialable(&self) -> Dialable<C> {
+    pub fn dialable(&self) -> Dialable<N> {
         let now = self.context.current();
         let mut next_query_at: Option<SystemTime> = None;
         let mut peers = Vec::new();
@@ -673,7 +673,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// A connected peer is accepted again only under a suite preferred over the one its
     /// connection runs under, to replace that connection, and not under a suite that must wait
     /// for the cooldown ([Record::cooling]).
-    pub fn acceptable(&self, peer: &C) -> Vec<S> {
+    pub fn acceptable(&self, peer: &N) -> Vec<S> {
         if self.is_blocked(peer) {
             return Vec::new();
         }
@@ -686,7 +686,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     }
 
     /// Returns the peers that are currently blocked.
-    pub fn blocked_peers(&self) -> OrderedSet<C> {
+    pub fn blocked_peers(&self) -> OrderedSet<N> {
         let now = self.context.current();
         OrderedSet::from_iter_dedup(
             self.blocked
@@ -734,7 +734,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// Attempt to reserve a peer.
     ///
     /// Returns `Some(Reservation)` if the peer was successfully reserved, `None` otherwise.
-    fn reserve(&mut self, metadata: Metadata<C>, suite: S) -> Option<Reservation<C>> {
+    fn reserve(&mut self, metadata: Metadata<N>, suite: S) -> Option<Reservation<N>> {
         let peer = metadata.public_key();
 
         // Not reservable (must be in a peer set)
@@ -764,7 +764,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     /// Active peers need a kill signal. Reserved peers may not have registered a mailbox yet; in
     /// that case the actor kill path is a no-op and later Connect rejection or reservation release
     /// completes cleanup.
-    fn queue_if_needs_teardown(&mut self, peer: &C, kill_peers: &mut Vec<C>) {
+    fn queue_if_needs_teardown(&mut self, peer: &N, kill_peers: &mut Vec<N>) {
         if self
             .peers
             .get(peer)
@@ -776,7 +776,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + '
     }
 
     /// Attempt to delete a record.
-    fn delete_if_needed(&mut self, peer: &C) {
+    fn delete_if_needed(&mut self, peer: &N) {
         let Some(record) = self.peers.get(peer) else {
             return;
         };
