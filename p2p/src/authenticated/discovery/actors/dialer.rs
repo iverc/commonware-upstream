@@ -11,14 +11,13 @@ use crate::authenticated::{
     },
     stream::Config as StreamConfig,
 };
-use commonware_cryptography::PublicKey;
 use commonware_macros::{select, select_loop};
 use commonware_runtime::{
     Clock, ContextCell, Handle, Metrics, Network, Resolver, SinkOf, Spawner, StreamOf, spawn_cell,
     telemetry::metrics::{CounterFamily, MetricsExt as _},
 };
 use commonware_stream::Upgrader;
-use commonware_utils::SystemTimeExt;
+use commonware_utils::{Array, SystemTimeExt};
 use rand::seq::{IndexedRandom, SliceRandom};
 use rand_core::CryptoRng;
 use std::{sync::Arc, time::Duration};
@@ -59,7 +58,7 @@ pub struct Config<U: Upgrader> {
 /// Actor responsible for dialing peers and establishing outgoing connections.
 pub struct Actor<E: Spawner + Clock + Network + Resolver + Metrics, U: Upgrader>
 where
-    U::Name: PublicKey,
+    U::Name: Array,
 {
     context: ContextCell<E>,
 
@@ -78,7 +77,7 @@ where
 
 impl<E: Spawner + Clock + Network + Resolver + CryptoRng + Metrics, U: Upgrader> Actor<E, U>
 where
-    U::Name: PublicKey,
+    U::Name: Array,
     U::Suite: Suite,
 {
     pub fn new(context: E, cfg: Config<U>) -> Self {
@@ -234,7 +233,7 @@ mod tests {
     use commonware_actor::mailbox;
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer as _,
-        ed25519::{PrivateKey, PublicKey},
+        ed25519::{PrivateKey, PublicKey, Signature},
     };
     use commonware_macros::select;
     use commonware_runtime::{Clock, Runner, Supervisor as _, deterministic};
@@ -295,7 +294,7 @@ mod tests {
                 },
             );
 
-            let (releaser, mut releases) = mailbox::new::<tracker::Message<PublicKey, ()>>(
+            let (releaser, mut releases) = mailbox::new::<tracker::Message<PublicKey, (), Signature>>(
                 context.child("releaser"),
                 NZUsize!(1),
             );
@@ -373,13 +372,14 @@ mod tests {
 
             let dialer = Actor::new(context.child("dialer"), dialer_cfg);
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
 
             // Create a releaser for reservations
-            let (sender, _receiver) = mailbox::new::<tracker::Message<PublicKey, ()>>(
+            let (sender, _receiver) = mailbox::new::<tracker::Message<PublicKey, (), Signature>>(
                 context.child("releaser"),
                 NZUsize!(1024),
             );
@@ -479,10 +479,11 @@ mod tests {
                 },
             );
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
             let (supervisor, mut supervisor_rx) =
                 Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
                     context.child("supervisor_mailbox"),
@@ -559,12 +560,13 @@ mod tests {
                 },
             );
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
 
-            let (sender, _receiver) = mailbox::new::<tracker::Message<PublicKey, ()>>(
+            let (sender, _receiver) = mailbox::new::<tracker::Message<PublicKey, (), Signature>>(
                 context.child("releaser"),
                 NZUsize!(1024),
             );
@@ -659,10 +661,11 @@ mod tests {
                 },
             );
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
             let (supervisor, mut supervisor_rx) =
                 Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
                     context.child("supervisor_mailbox"),
@@ -737,10 +740,11 @@ mod tests {
                 },
             );
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
             let (supervisor, mut supervisor_rx) =
                 Mailbox::<spawner::Message<_, _, PublicKey, _>>::new(
                     context.child("supervisor_mailbox"),

@@ -15,7 +15,6 @@ use crate::authenticated::{
 };
 use commonware_actor::mailbox;
 use commonware_codec::{Decode, EncodeSize, Write};
-use commonware_cryptography::PublicKey;
 use commonware_macros::select_loop;
 use commonware_runtime::{
     Clock, IoBufs, Metrics, Quota, RateLimiter, Spawner,
@@ -23,7 +22,7 @@ use commonware_runtime::{
     telemetry::metrics::{CounterFamily, raw::Counter},
 };
 use commonware_stream::{Receiver, Sender};
-use commonware_utils::{Widen, sync::Mutex, time::SYSTEM_TIME_PRECISION};
+use commonware_utils::{Array, Widen, sync::Mutex, time::SYSTEM_TIME_PRECISION};
 use rand_core::CryptoRng;
 use std::{future::Future, sync::Arc, time::Duration};
 use tracing::debug;
@@ -47,15 +46,15 @@ use tracing::debug;
 type Held<C, S> = Arc<Mutex<Option<Arc<types::Sets<C, S>>>>>;
 
 /// Gossip channel and its send counters for one connection.
-struct Gossip<C: PublicKey, S, G> {
+struct Gossip<C: Array, S, G> {
     receiver: mailbox::UnreliableReceiver<Message<C, S, G>>,
     bit_vec: Counter,
     peers: Counter,
     held: Held<C, S>,
 }
 
-impl<C: PublicKey, S: Send + Sync + 'static, G: Write + EncodeSize + Send + 'static>
-    connection::Control for Gossip<C, S, G>
+impl<C: Array, S: Send + Sync + 'static, G: Write + EncodeSize + Send + 'static> connection::Control
+    for Gossip<C, S, G>
 {
     type Message = Message<C, S, G>;
 
@@ -266,6 +265,7 @@ where
                             max_peers: self.max_peers,
                             max_data_length: self.max_message_size,
                             greeting: greeting_cfg.clone(),
+                            peers: self.info_verifier.named_signature_cfg(),
                             peers_at: index
                                 .zip(set.clone())
                                 .map(|(index, set)| (index, self.info_verifier.signatures(set))),
@@ -381,7 +381,7 @@ mod tests {
     use commonware_codec::{Encode, Error as CodecError, varint::UInt};
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer,
-        ed25519::{PrivateKey, PublicKey},
+        ed25519::{PrivateKey, PublicKey, Signature},
     };
     use commonware_macros::select;
     use commonware_runtime::{
@@ -508,7 +508,7 @@ mod tests {
             // Queue application data before startup so greeting ordering is exercised too.
             let messages: [&[u8]; 2] = [b"from dialer", b"from listener"];
             let (tracker_mailbox, _tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, Suite>>(
+                mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(10),
                 );
@@ -678,7 +678,7 @@ mod tests {
 
             // Create tracker mailbox
             let (tracker_mailbox, _tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, Suite>>(
+                mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(1024),
                 );
@@ -687,7 +687,7 @@ mod tests {
             let channels = create_channels(context.child("channels"));
 
             // Send a non-greeting message first (BitVec)
-            let bit_vec = types::Payload::<PublicKey>::BitVec(types::BitVec {
+            let bit_vec = types::Payload::<PublicKey, Signature>::BitVec(types::BitVec {
                 index: 0,
                 bits: BitMap::ones(10),
             });
@@ -794,7 +794,7 @@ mod tests {
 
             // Create tracker mailbox
             let (tracker_mailbox, _tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, Suite>>(
+                mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(1024),
                 );
@@ -803,14 +803,15 @@ mod tests {
             let channels = create_channels(context.child("channels"));
 
             // Send first greeting (valid)
-            let first_greeting = types::Payload::<PublicKey>::Greeting(greeting.clone());
+            let first_greeting = types::Payload::<PublicKey, Signature>::Greeting(greeting.clone());
             local_sender
                 .send(first_greeting.encode())
                 .await
                 .expect("send failed");
 
             // Send second greeting (should cause error)
-            let second_greeting = types::Payload::<PublicKey>::Greeting(greeting.clone());
+            let second_greeting =
+                types::Payload::<PublicKey, Signature>::Greeting(greeting.clone());
             local_sender
                 .send(second_greeting.encode())
                 .await
@@ -919,7 +920,7 @@ mod tests {
 
             // Create tracker mailbox
             let (tracker_mailbox, _tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, Suite>>(
+                mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(1024),
                 );
@@ -941,7 +942,7 @@ mod tests {
             } else {
                 wrong_greeting.timestamp += 1;
             }
-            let greeting_payload = types::Payload::<PublicKey>::Greeting(wrong_greeting);
+            let greeting_payload = types::Payload::<PublicKey, Signature>::Greeting(wrong_greeting);
             local_sender
                 .send(greeting_payload.encode())
                 .await
@@ -1051,7 +1052,7 @@ mod tests {
             );
 
             let (tracker_mailbox, _tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, Suite>>(
+                mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(1024),
                 );
@@ -1071,20 +1072,21 @@ mod tests {
             let local_pk_clone = local_pk.clone();
             context.child("task").spawn(move |_ctx| async move {
                 // Valid greeting so the actor accepts subsequent messages.
-                let greeting_payload = types::Payload::<PublicKey>::Greeting(types::Info::sign(
-                    signer.public_key(),
-                    IP_NAMESPACE,
-                    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
-                    0,
-                    |namespace, message| signer.sign(namespace, message),
-                ));
+                let greeting_payload =
+                    types::Payload::<PublicKey, Signature>::Greeting(types::Info::sign(
+                        signer.public_key(),
+                        IP_NAMESPACE,
+                        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
+                        0,
+                        |namespace, message| signer.sign(namespace, message),
+                    ));
                 local_sender
                     .send(greeting_payload.encode())
                     .await
                     .expect("send greeting failed");
 
                 // Data on an arbitrary unregistered channel.
-                let data = types::Payload::<PublicKey>::Data(Data {
+                let data = types::Payload::<PublicKey, Signature>::Data(Data {
                     channel: 99999,
                     message: IoBuf::from(b"attack"),
                 });
@@ -1196,7 +1198,7 @@ mod tests {
                 |namespace, message| signer.sign(namespace, message),
             );
             let (tracker_mailbox, _tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, Suite>>(
+                mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(1024),
                 );
@@ -1207,7 +1209,7 @@ mod tests {
             // After a valid greeting, send one byte more than the payload limit on a
             // registered channel.
             context.child("task").spawn(move |_| async move {
-                let greeting = types::Payload::<PublicKey>::Greeting(types::Info::sign(
+                let greeting = types::Payload::<PublicKey, Signature>::Greeting(types::Info::sign(
                     signer.public_key(),
                     IP_NAMESPACE,
                     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
@@ -1218,7 +1220,7 @@ mod tests {
                     .send(greeting.encode())
                     .await
                     .expect("send greeting failed");
-                let data = types::Payload::<PublicKey>::Data(Data {
+                let data = types::Payload::<PublicKey, Signature>::Data(Data {
                     channel: 0,
                     message: IoBuf::from(vec![0u8; Widen::<usize>::widen(max_message_size) + 1]),
                 });
@@ -1252,8 +1254,8 @@ mod tests {
     /// A running peer actor: its control mailbox and data relay, the tracker's end of its
     /// tracker mailbox, and the task that runs its connection.
     type Running = (
-        (Mailbox<PublicKey, Suite>, Relay<EncodedData>),
-        mailbox::Receiver<tracker::Message<PublicKey, Suite>>,
+        (Mailbox<PublicKey, Suite, Signature>, Relay<EncodedData>),
+        mailbox::Receiver<tracker::Message<PublicKey, Suite, Signature>>,
         Handle<Result<(), Error<cups::Error, cups::Error>>>,
     );
 
@@ -1361,7 +1363,7 @@ mod tests {
         context: &deterministic::Context,
         name: PublicKey,
         signer: &PrivateKey,
-    ) -> types::Info<PublicKey> {
+    ) -> types::Info<PublicKey, Signature> {
         types::Info::sign(
             name,
             IP_NAMESPACE,
@@ -1372,7 +1374,7 @@ mod tests {
     }
 
     /// Sends `payload` on the remote's half of a connection.
-    async fn send(remote: &mut Connection, payload: types::Payload<PublicKey>) {
+    async fn send(remote: &mut Connection, payload: types::Payload<PublicKey, Signature>) {
         remote.0.send(payload.encode()).await.expect("send failed");
     }
 
@@ -1383,12 +1385,13 @@ mod tests {
             max_peers: 10,
             max_data_length: MAX_MESSAGE_SIZE as usize,
             greeting: Some(()),
+            peers: Some(()),
             peers_at: None,
         };
         let mut received = 0;
         while received < count {
             let message = remote.1.recv().await.expect("receive failed");
-            if let types::Payload::<PublicKey>::BitVec(_) =
+            if let types::Payload::<PublicKey, Signature>::BitVec(_) =
                 types::Payload::decode_cfg(message, &cfg).unwrap()
             {
                 received += 1;
@@ -1400,12 +1403,14 @@ mod tests {
     /// the suite it verified under.
     #[derive(Debug)]
     enum Filed {
-        Named(Vec<types::Info<PublicKey>>),
-        Suited(Vec<(types::Info<PublicKey>, Suite)>),
+        Named(Vec<types::Info<PublicKey, Signature>>),
+        Suited(Vec<(types::Info<PublicKey, Signature>, Suite)>),
     }
 
     /// Returns the next records the actor hands the tracker.
-    async fn filed(tracker: &mut mailbox::Receiver<tracker::Message<PublicKey, Suite>>) -> Filed {
+    async fn filed(
+        tracker: &mut mailbox::Receiver<tracker::Message<PublicKey, Suite, Signature>>,
+    ) -> Filed {
         loop {
             match tracker.recv().await.unwrap() {
                 tracker::Message::Named { peers } => return Filed::Named(peers),
@@ -1418,8 +1423,8 @@ mod tests {
     /// Returns the next records the actor hands the tracker, which must each come with the suite
     /// it verified under.
     async fn tracked(
-        tracker: &mut mailbox::Receiver<tracker::Message<PublicKey, Suite>>,
-    ) -> Vec<(types::Info<PublicKey>, Suite)> {
+        tracker: &mut mailbox::Receiver<tracker::Message<PublicKey, Suite, Signature>>,
+    ) -> Vec<(types::Info<PublicKey, Signature>, Suite)> {
         match filed(tracker).await {
             Filed::Suited(peers) => peers,
             filed => panic!("expected records with their suites, got {filed:?}"),
@@ -1429,8 +1434,8 @@ mod tests {
     /// Returns the next records the actor hands the tracker, which must be verified under the
     /// keys their names are.
     async fn named(
-        tracker: &mut mailbox::Receiver<tracker::Message<PublicKey, Suite>>,
-    ) -> Vec<types::Info<PublicKey>> {
+        tracker: &mut mailbox::Receiver<tracker::Message<PublicKey, Suite, Signature>>,
+    ) -> Vec<types::Info<PublicKey, Signature>> {
         match filed(tracker).await {
             Filed::Named(peers) => peers,
             filed => panic!("expected records verified under their names, got {filed:?}"),
@@ -1452,8 +1457,8 @@ mod tests {
 
     /// Checks that `tracked` holds `info` alone, under `suite`.
     fn assert_tracked(
-        tracked: &[(types::Info<PublicKey>, Suite)],
-        info: &types::Info<PublicKey>,
+        tracked: &[(types::Info<PublicKey, Signature>, Suite)],
+        info: &types::Info<PublicKey, Signature>,
         suite: &Suite,
     ) {
         let [(tracked, tracked_suite)] = tracked else {
@@ -1466,7 +1471,10 @@ mod tests {
     }
 
     /// Checks that `named` holds `info` alone.
-    fn assert_named(named: &[types::Info<PublicKey>], info: &types::Info<PublicKey>) {
+    fn assert_named(
+        named: &[types::Info<PublicKey, Signature>],
+        info: &types::Info<PublicKey, Signature>,
+    ) {
         let [named] = named else {
             panic!("expected one record, got {}", named.len());
         };

@@ -16,12 +16,12 @@ use crate::{
 };
 use commonware_actor::mailbox;
 use commonware_codec::Encode;
-use commonware_cryptography::PublicKey;
 use commonware_macros::select_loop;
 use commonware_runtime::{
     Clock, ContextCell, Handle, Metrics as RuntimeMetrics, Spawner, spawn_cell,
 };
 use commonware_utils::{
+    Array,
     channel::{fallible::FallibleExt, mpsc, ring},
     ordered::Set,
 };
@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use tracing::debug;
 
 /// The tracker actor that manages peer discovery and connection reservations.
-pub struct Actor<E: Spawner + Rng + Clock + RuntimeMetrics, C: PublicKey, S, G> {
+pub struct Actor<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S, G> {
     context: ContextCell<E>,
 
     /// The maximum number of peer address records allowed in a single message.
@@ -62,7 +62,7 @@ pub struct Actor<E: Spawner + Rng + Clock + RuntimeMetrics, C: PublicKey, S, G> 
 impl<E, C, S, G> Actor<E, C, S, G>
 where
     E: Spawner + Rng + Clock + RuntimeMetrics,
-    C: PublicKey,
+    C: Array,
     S: Suite,
     G: Clone + Encode + Send + Sync + 'static,
 {
@@ -277,16 +277,15 @@ where
                 if infos.is_empty() {
                     return;
                 }
-                let named: Option<Vec<_>> = infos
-                    .iter()
-                    .map(|(info, keyed)| keyed.then(|| info.named()).flatten())
-                    .collect();
-                match named {
-                    Some(peers) => peer.peers(peers),
-                    None => peer.peers_at(types::PeersAt {
+                let keyed = infos.iter().all(|(_, keyed)| *keyed);
+                let peers = infos.into_iter().map(|(info, _)| info).collect();
+                if keyed {
+                    peer.peers(peers);
+                } else {
+                    peer.peers_at(types::PeersAt {
                         index: bit_vec.index,
-                        peers: infos.into_iter().map(|(info, _)| info).collect(),
-                    }),
+                        peers,
+                    });
                 }
             }
             Message::Named { peers } => {
@@ -462,7 +461,7 @@ mod tests {
         (signer, pk)
     }
 
-    fn new_peer_mailbox<S: Send + Sync + 'static>() -> peer::Mailbox<PublicKey, S> {
+    fn new_peer_mailbox<S: Send + Sync + 'static>() -> peer::Mailbox<PublicKey, S, Signature> {
         let (mailbox, _receiver) = peer::Mailbox::new(crate::utils::mocks::Metrics, NZUsize!(1));
         mailbox
     }
@@ -483,7 +482,7 @@ mod tests {
         timestamp: u64,
         target_pk_override: Option<PublicKey>,
         make_sig_invalid: bool,
-    ) -> Info<PublicKey> {
+    ) -> Info<PublicKey, Signature> {
         let peer_info_pk = target_pk_override.unwrap_or_else(|| signer.public_key());
         let ingress: Ingress = socket.into();
         let mut signature = signer.sign(ip_namespace, &(ingress.clone(), timestamp).encode());
@@ -505,9 +504,9 @@ mod tests {
     // Mock a connection to a peer by reserving it as if it had dialed us and the `peer` actor had
     // sent an initialization.
     async fn connect_to_peer(
-        mailbox: &Mailbox<PublicKey, ()>,
+        mailbox: &Mailbox<PublicKey, (), Signature>,
         peer: &PublicKey,
-        peer_mailbox: peer::Mailbox<PublicKey, ()>,
+        peer_mailbox: peer::Mailbox<PublicKey, (), Signature>,
     ) -> tracker::Reservation<PublicKey> {
         let res = mailbox
             .listen(peer.clone(), ())
@@ -526,7 +525,7 @@ mod tests {
 
     // Test Harness
     struct TestHarness {
-        mailbox: Mailbox<PublicKey, ()>,
+        mailbox: Mailbox<PublicKey, (), Signature>,
         oracle: Oracle<PublicKey, ()>,
         ip_namespace: Vec<u8>,
         tracker_pk: PublicKey,
@@ -1573,7 +1572,7 @@ mod tests {
     fn setup_suites(
         context: deterministic::Context,
         cfg: Config<PublicKey, u8, Signature>,
-    ) -> (Mailbox<PublicKey, u8>, Oracle<PublicKey, u8>) {
+    ) -> (Mailbox<PublicKey, u8, Signature>, Oracle<PublicKey, u8>) {
         let (actor, mailbox, oracle) = Actor::new(context, cfg);
         actor.start();
         (mailbox, oracle)
@@ -1741,10 +1740,10 @@ mod tests {
         context: &deterministic::Context,
         pk: &PublicKey,
     ) -> (
-        Mailbox<PublicKey, u8>,
+        Mailbox<PublicKey, u8, Signature>,
         Oracle<PublicKey, u8>,
         tracker::Reservation<PublicKey>,
-        mailbox::UnreliableReceiver<peer::Message<PublicKey, u8>>,
+        mailbox::UnreliableReceiver<peer::Message<PublicKey, u8, Signature>>,
     ) {
         let (signer, local) = new_signer_and_pk(0);
         let cfg = default_test_config(context, signer, Vec::new());
@@ -1929,7 +1928,7 @@ mod tests {
     /// under suite 2. Returns the reservation.
     async fn dial_replacement(
         context: &deterministic::Context,
-        mailbox: &Mailbox<PublicKey, u8>,
+        mailbox: &Mailbox<PublicKey, u8, Signature>,
         signer: &mut PrivateKey,
     ) -> tracker::Reservation<PublicKey> {
         let pk = signer.public_key();
@@ -1946,10 +1945,10 @@ mod tests {
     /// listener otherwise. Returns the peer mailbox receiver of the replacement.
     async fn connect_replacement(
         context: &deterministic::Context,
-        mailbox: &Mailbox<PublicKey, u8>,
+        mailbox: &Mailbox<PublicKey, u8, Signature>,
         pk: &PublicKey,
         dialer: bool,
-    ) -> mailbox::UnreliableReceiver<peer::Message<PublicKey, u8>> {
+    ) -> mailbox::UnreliableReceiver<peer::Message<PublicKey, u8, Signature>> {
         let (peer_mailbox, receiver) =
             peer::Mailbox::new(context.child("new_peer_mailbox"), NZUsize!(1));
         assert!(

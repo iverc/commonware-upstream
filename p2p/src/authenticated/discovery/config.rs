@@ -1,5 +1,4 @@
 use crate::{Ingress, authenticated::discovery::types};
-use commonware_cryptography::PublicKey;
 #[cfg(test)]
 use commonware_cryptography::{ChaCha20Poly1305, Signer};
 use commonware_runtime::Quota;
@@ -10,7 +9,7 @@ use commonware_stream::{
     cups::{self, Cups},
     sake::{self, Sake},
 };
-use commonware_utils::{NZU32, NZUsize, Widen};
+use commonware_utils::{Array, NZU32, NZUsize, Widen};
 use std::{
     net::SocketAddr,
     num::{NonZeroU32, NonZeroUsize},
@@ -32,7 +31,7 @@ pub type Bootstrapper<P> = (P, Ingress);
 #[derive(Clone)]
 pub struct Config<U: Upgrader>
 where
-    U::Name: PublicKey,
+    U::Name: Array,
 {
     /// Authenticates peers, establishes their message streams, and signs discovery gossip.
     pub handshake: U,
@@ -184,7 +183,7 @@ impl<U: super::Upgrader> Config<U> {
 
 impl<U: Upgrader> Config<U>
 where
-    U::Name: PublicKey,
+    U::Name: Array,
 {
     /// Generates a configuration with reasonable defaults for usage in production.
     #[allow(clippy::too_many_arguments)]

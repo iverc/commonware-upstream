@@ -191,7 +191,7 @@ mod tests {
     use commonware_actor::{Feedback, Unreliable, mailbox};
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer as _,
-        ed25519::{PrivateKey, PublicKey},
+        ed25519::{PrivateKey, PublicKey, Signature},
     };
     use commonware_macros::select;
     use commonware_runtime::{Runner as _, Supervisor as _, deterministic, mocks};
@@ -313,14 +313,15 @@ mod tests {
         local: PrivateKey,
     ) -> (
         Mailbox<Message<Sender, Receiver, PublicKey, Suite>>,
-        mailbox::Receiver<tracker::Message<PublicKey, Suite>>,
+        mailbox::Receiver<tracker::Message<PublicKey, Suite, Signature>>,
         mailbox::UnreliableReceiver<router::Message<PublicKey>>,
         tracker::ingress::Releaser<PublicKey>,
         Handle<()>,
     ) {
-        let (tracker_sender, tracker_receiver) = mailbox::new::<tracker::Message<PublicKey, Suite>>(
-            context.child("tracker_mailbox"),
-            NZUsize!(10),
+        let (tracker_sender, tracker_receiver) = mailbox::new::<
+            tracker::Message<PublicKey, Suite, Signature>,
+        >(
+            context.child("tracker_mailbox"), NZUsize!(10)
         );
         let tracker_mailbox = tracker::Mailbox::new(tracker_sender.clone());
         let releaser = tracker::ingress::Releaser::new(tracker_sender);
@@ -564,7 +565,7 @@ mod tests {
         context: deterministic::Context,
         local: PrivateKey,
         peer: PrivateKey,
-        tracker: tracker::Mailbox<PublicKey, Suite>,
+        tracker: tracker::Mailbox<PublicKey, Suite, Signature>,
         oracle: tracker::Oracle<PublicKey, Suite>,
         spawner: Mailbox<Message<Sender, Receiver, PublicKey, Suite>>,
         router: mailbox::UnreliableReceiver<router::Message<PublicKey>>,

@@ -5,7 +5,6 @@ use crate::authenticated::{
     discovery::actors::{spawner, tracker},
     stream::Config as StreamConfig,
 };
-use commonware_cryptography::PublicKey;
 use commonware_macros::select_loop;
 use commonware_runtime::{
     Clock, ContextCell, Handle, KeyedRateLimiter, Listener, Metrics, Network, Quota, SinkOf,
@@ -13,7 +12,7 @@ use commonware_runtime::{
     telemetry::metrics::{Counter, MetricsExt as _},
 };
 use commonware_stream::Upgrader;
-use commonware_utils::{IpAddrExt, concurrency::Limiter, net::SubnetMask, vec::NonEmptyVec};
+use commonware_utils::{Array, IpAddrExt, concurrency::Limiter, net::SubnetMask, vec::NonEmptyVec};
 use rand_core::CryptoRng;
 use std::{net::SocketAddr, num::NonZeroU32, sync::Arc};
 use tracing::debug;
@@ -51,7 +50,7 @@ pub struct Actor<E: Spawner + Clock + Network + CryptoRng + Metrics, U: Upgrader
 
 impl<E: Spawner + Clock + Network + CryptoRng + Metrics, U: Upgrader> Actor<E, U>
 where
-    U::Name: PublicKey,
+    U::Name: Array,
     U::Suite: Suite,
 {
     pub fn new(context: E, cfg: Config<U>) -> Self {
@@ -292,7 +291,7 @@ mod tests {
     use commonware_actor::mailbox;
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer as _,
-        ed25519::{PrivateKey, PublicKey},
+        ed25519::{PrivateKey, PublicKey, Signature},
     };
     use commonware_macros::test_traced;
     use commonware_runtime::{
@@ -346,10 +345,11 @@ mod tests {
                 },
             );
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
             let tracker_task = context.child("tracker").spawn(|_| async move {
                 while let Some(message) = tracker_rx.recv().await {
                     match message {
@@ -498,10 +498,11 @@ mod tests {
                 },
             );
 
-            let (tracker_mailbox, mut tracker_rx) = mailbox::new::<tracker::Message<PublicKey, _>>(
-                context.child("tracker_mailbox"),
-                NZUsize!(1024),
-            );
+            let (tracker_mailbox, mut tracker_rx) =
+                mailbox::new::<tracker::Message<PublicKey, _, Signature>>(
+                    context.child("tracker_mailbox"),
+                    NZUsize!(1024),
+                );
             let tracker_task = context.child("tracker").spawn(|_| async move {
                 while let Some(message) = tracker_rx.recv().await {
                     match message {
