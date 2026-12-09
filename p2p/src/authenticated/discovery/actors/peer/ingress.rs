@@ -1,7 +1,7 @@
-use crate::authenticated::discovery::types;
+use crate::authenticated::{connection::KillSwitch, discovery::types};
 use commonware_actor::mailbox::{self, UnreliablePolicy};
 use commonware_runtime::Metrics;
-use commonware_utils::Array;
+use commonware_utils::{Array, channel::oneshot};
 use std::{collections::VecDeque, fmt, num::NonZeroUsize, sync::Arc};
 
 /// Messages that can be sent to the peer [super::Actor].
@@ -38,37 +38,59 @@ impl<N: Array, S, G> UnreliablePolicy for Message<N, S, G> {
     }
 }
 
-pub struct Mailbox<N: Array, S, G>(mailbox::UnreliableSender<Message<N, S, G>>);
+pub struct Mailbox<N: Array, S, G> {
+    sender: mailbox::UnreliableSender<Message<N, S, G>>,
+    kill: KillSwitch,
+}
 
 impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
+    #[cfg(test)]
     pub fn new(
         metrics: impl Metrics,
         size: NonZeroUsize,
     ) -> (Self, mailbox::UnreliableReceiver<Message<N, S, G>>) {
+        let (mailbox, receiver, _) = Self::with_kill(metrics, size);
+        (mailbox, receiver)
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn with_kill(
+        metrics: impl Metrics,
+        size: NonZeroUsize,
+    ) -> (
+        Self,
+        mailbox::UnreliableReceiver<Message<N, S, G>>,
+        oneshot::Receiver<()>,
+    ) {
         let (sender, receiver) = mailbox::new_unreliable(metrics, size);
-        (Self(sender), receiver)
+        let (kill, killed) = KillSwitch::new();
+        (Self { sender, kill }, receiver, killed)
     }
 
     pub fn bit_vec(&self, bit_vec: types::BitVec, sets: Arc<types::Sets<N, S>>) {
-        let _ = self.0.enqueue(Message::BitVec(bit_vec, sets));
+        let _ = self.sender.enqueue(Message::BitVec(bit_vec, sets));
     }
 
     pub fn peers(&self, peers: Vec<types::Info<N, G>>) {
-        let _ = self.0.enqueue(Message::Peers(peers));
+        let _ = self.sender.enqueue(Message::Peers(peers));
     }
 
     pub fn peers_at(&self, peers: types::PeersAt<N, G>) {
-        let _ = self.0.enqueue(Message::PeersAt(peers));
+        let _ = self.sender.enqueue(Message::PeersAt(peers));
     }
 
     pub fn kill(&self) {
-        let _ = self.0.enqueue(Message::Kill);
+        self.kill.trigger();
+        let _ = self.sender.enqueue(Message::Kill);
     }
 }
 
 impl<N: Array, S, G> Clone for Mailbox<N, S, G> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            sender: self.sender.clone(),
+            kill: self.kill.clone(),
+        }
     }
 }
 

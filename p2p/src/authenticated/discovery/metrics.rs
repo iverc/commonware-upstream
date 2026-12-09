@@ -15,6 +15,7 @@ pub enum MessageType {
     Greeting,
     BitVec,
     Peers,
+    PeersAt,
     Invalid,
 }
 
@@ -25,6 +26,7 @@ impl fmt::Display for MessageType {
             Self::Greeting => f.write_str("greeting"),
             Self::BitVec => f.write_str("bit_vec"),
             Self::Peers => f.write_str("peers"),
+            Self::PeersAt => f.write_str("peers_at"),
             Self::Invalid => f.write_str("invalid"),
         }
     }
@@ -55,6 +57,9 @@ impl<N: Array> Message<N> {
     }
     pub fn new_peers(peer: &N) -> Self {
         Self::new(peer, MessageType::Peers)
+    }
+    pub fn new_peers_at(peer: &N) -> Self {
+        Self::new(peer, MessageType::PeersAt)
     }
     pub fn new_invalid(peer: &N) -> Self {
         Self::new(peer, MessageType::Invalid)
