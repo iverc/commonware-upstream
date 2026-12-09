@@ -18,7 +18,7 @@ use std::{
 
 /// Known peer and its accompanying ingress address. It is dialed once it has a suite: on startup
 /// if the handshake gives its name one, and otherwise once a tracked peer set names it.
-pub type Bootstrapper<P> = (P, Ingress);
+pub type Bootstrapper<N> = (N, Ingress);
 
 /// Configuration for the peer-to-peer instance.
 ///

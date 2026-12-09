@@ -21,11 +21,11 @@ pub use metadata::Metadata;
 pub use reservation::Reservation;
 
 #[derive(Clone, Debug)]
-pub struct Config<C: Array, S, G> {
-    pub myself: Myself<C, S, G>,
+pub struct Config<N: Array, S, G> {
+    pub myself: Myself<N, S, G>,
     /// Each bootstrapper with its configured address and the suite that follows from its name,
     /// if one does.
-    pub bootstrappers: Vec<(C, Ingress, Option<S>)>,
+    pub bootstrappers: Vec<(N, Ingress, Option<S>)>,
     pub allow_private_ips: bool,
     pub allow_dns: bool,
     pub mailbox_size: NonZeroUsize,

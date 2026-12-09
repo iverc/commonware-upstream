@@ -43,30 +43,30 @@ use tracing::debug;
 /// vectors were encoded before it, as long as the set it names is still held. A set evicted after
 /// the last bit vector was built stays held until the next one is encoded. A reply to a set
 /// evicted before that bit vector was built finds no set and is ignored.
-type Held<C, S> = Arc<Mutex<Option<Arc<types::Sets<C, S>>>>>;
+type Held<N, S> = Arc<Mutex<Option<Arc<types::Sets<N, S>>>>>;
 
 /// Gossip channel and its send counters for one connection.
-struct Gossip<C: Array, S, G> {
-    receiver: mailbox::UnreliableReceiver<Message<C, S, G>>,
+struct Gossip<N: Array, S, G> {
+    receiver: mailbox::UnreliableReceiver<Message<N, S, G>>,
     bit_vec: Counter,
     peers: Counter,
-    held: Held<C, S>,
+    held: Held<N, S>,
 }
 
-impl<C: Array, S: Send + Sync + 'static, G: Write + EncodeSize + Send + 'static> connection::Control
-    for Gossip<C, S, G>
+impl<N: Array, S: Send + Sync + 'static, G: Write + EncodeSize + Send + 'static> connection::Control
+    for Gossip<N, S, G>
 {
-    type Message = Message<C, S, G>;
+    type Message = Message<N, S, G>;
 
-    fn recv(&mut self) -> impl Future<Output = Option<Message<C, S, G>>> + Send {
+    fn recv(&mut self) -> impl Future<Output = Option<Message<N, S, G>>> + Send {
         self.receiver.recv()
     }
 
-    fn try_recv(&mut self) -> Option<Message<C, S, G>> {
+    fn try_recv(&mut self) -> Option<Message<N, S, G>> {
         self.receiver.try_recv().ok()
     }
 
-    fn encode(&self, msg: Message<C, S, G>) -> Option<IoBufs> {
+    fn encode(&self, msg: Message<N, S, G>) -> Option<IoBufs> {
         let (counter, payload) = match msg {
             Message::BitVec(bit_vec, sets) => {
                 *self.held.lock() = Some(sets);

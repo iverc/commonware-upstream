@@ -13,7 +13,7 @@ use tracing::trace;
 
 /// Represents information known about a peer's address.
 #[derive(Clone, Debug)]
-pub enum Address<C: Array, S, G> {
+pub enum Address<N: Array, S, G> {
     /// Peer address is not yet known.
     /// Can be upgraded to `Discovered`.
     Unknown,
@@ -22,7 +22,7 @@ pub enum Address<C: Array, S, G> {
     ///
     /// Holds the local record for each suite it was requested under, or `None` where the
     /// handshake gives no record that verifies under that suite.
-    Myself(Vec<(S, Option<Info<C, G>>)>),
+    Myself(Vec<(S, Option<Info<N, G>>)>),
 
     /// Address is provided during initialization.
     /// Can be upgraded to `Discovered`.
@@ -33,14 +33,14 @@ pub enum Address<C: Array, S, G> {
     /// Holds the newest record verified under each suite, at least one and at most one per suite,
     /// each under a suite the peer is accepted under. The `usize` indicates the number of times
     /// dialing the peer at its [dialed](Record::discovered) record has failed.
-    Discovered(Vec<(S, Info<C, G>)>, usize),
+    Discovered(Vec<(S, Info<N, G>)>, usize),
 }
 
 /// Represents a record of a peer's address and associated information.
 #[derive(Clone, Debug)]
-pub struct Record<C: Array, S, G> {
+pub struct Record<N: Array, S, G> {
     /// Address state of the peer.
-    address: Address<C, S, G>,
+    address: Address<N, S, G>,
 
     /// Suite each tracked peer set registers for the peer, oldest set first.
     suites: Vec<(u64, S)>,
@@ -71,7 +71,7 @@ pub struct Record<C: Array, S, G> {
     next_dial_at: SystemTime,
 }
 
-impl<C: Array, S: Clone + PartialEq, G: Clone> Record<C, S, G> {
+impl<N: Array, S: Clone + PartialEq, G: Clone> Record<N, S, G> {
     /// Create a new record with an unknown address.
     pub const fn unknown() -> Self {
         Self {
@@ -128,7 +128,7 @@ impl<C: Array, S: Clone + PartialEq, G: Clone> Record<C, S, G> {
     /// than the one held under `suite`. The count of failed dials restarts only if the peer is
     /// then dialed at another record ([Self::discovered]). Returns true if the update was
     /// successful.
-    pub fn update(&mut self, suite: S, info: Info<C, G>) -> bool {
+    pub fn update(&mut self, suite: S, info: Info<N, G>) -> bool {
         if !self.accepts(&suite) {
             let peer = info.public_key;
             trace!(?peer, "peer discovery under a suite no longer accepted");
@@ -138,7 +138,7 @@ impl<C: Array, S: Clone + PartialEq, G: Clone> Record<C, S, G> {
     }
 
     /// Stores `info` under `suite` if it is strictly newer than the record held under `suite`.
-    fn store(&mut self, suite: S, info: Info<C, G>) -> bool {
+    fn store(&mut self, suite: S, info: Info<N, G>) -> bool {
         match &mut self.address {
             Address::Myself(_) => false,
             Address::Unknown | Address::Bootstrapper(_) => {
@@ -195,8 +195,8 @@ impl<C: Array, S: Clone + PartialEq, G: Clone> Record<C, S, G> {
     pub fn attested(
         &mut self,
         suite: &S,
-        attest: impl FnOnce() -> Option<Info<C, G>>,
-    ) -> Option<Info<C, G>> {
+        attest: impl FnOnce() -> Option<Info<N, G>>,
+    ) -> Option<Info<N, G>> {
         let Address::Myself(attested) = &mut self.address else {
             return None;
         };
@@ -514,7 +514,7 @@ impl<C: Array, S: Clone + PartialEq, G: Clone> Record<C, S, G> {
     /// Returns the discovered record the peer is dialed at: the one held under the suite the peer
     /// is dialed under, or else the newest one held. A record verified under an older suite thus
     /// never displaces one verified under the latest.
-    pub fn discovered(&self) -> Option<&Info<C, G>> {
+    pub fn discovered(&self) -> Option<&Info<N, G>> {
         let Address::Discovered(records, _) = &self.address else {
             return None;
         };
@@ -531,7 +531,7 @@ impl<C: Array, S: Clone + PartialEq, G: Clone> Record<C, S, G> {
     /// node's.
     ///
     /// A record is shared for a suite only if it is held under that suite.
-    pub fn sharable(&self, suite: &S) -> Option<Info<C, G>> {
+    pub fn sharable(&self, suite: &S) -> Option<Info<N, G>> {
         let info = match &self.address {
             Address::Unknown | Address::Bootstrapper(_) => None,
             Address::Myself(attested) => attested
