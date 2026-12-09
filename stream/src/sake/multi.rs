@@ -1964,7 +1964,7 @@ mod tests {
         assert!(!verifier.verify(&key(2), &keyed(None), NAMESPACE, MESSAGE, &signature));
 
         // An Ed25519 name is not the encoding of a secp256r1 key.
-        let secp = Suite::keyed::<secp256r1::PublicKey, _>(&X25519, None);
+        let secp = Suite::keyed::<secp256r1::PublicKey, _>(X25519, None);
         let signature = signer.sign(&secp, NAMESPACE, MESSAGE).unwrap();
         assert!(!verifier.verify(&key(0), &secp, NAMESPACE, MESSAGE, &signature));
     }
@@ -1987,7 +1987,7 @@ mod tests {
         assert!(!handshake.keyed(&label(1), &labeled(1, Kind::Ed25519)));
 
         // A suite without a configuration gives no key.
-        let unconfigured = Suite::keyed::<ed25519::PublicKey, _>(&MlKem768, None);
+        let unconfigured = Suite::keyed::<ed25519::PublicKey, _>(MlKem768, None);
         assert!(!handshake.keyed(&key(1), &unconfigured));
 
         // Two secp256r1 schemes encode keys alike. Only the configuration whose keys have the
@@ -1999,10 +1999,10 @@ mod tests {
                 .with(standard, X25519, Version::V1)
                 .with(recoverable::PrivateKey::from_seed(0), X25519, Version::V1);
         let name = secp256r1::PrivateKey::from_seed(1).public_key();
-        assert!(handshake.keyed(&name, &Suite::keyed::<Wide, _>(&X25519, None)));
+        assert!(handshake.keyed(&name, &Suite::keyed::<Wide, _>(X25519, None)));
         assert!(!handshake.keyed(
             &name,
-            &Suite::keyed::<recoverable::PublicKey, _>(&X25519, None)
+            &Suite::keyed::<recoverable::PublicKey, _>(X25519, None)
         ));
     }
 
@@ -2037,8 +2037,8 @@ mod tests {
                 .with(ed25519_signer.clone(), X25519, Version::V1)
                 .with(ml_dsa_signer.clone(), X25519, Version::V1)
         };
-        let ed25519_suite = Suite::labeled(ed25519_signer.public_key(), &X25519, 0);
-        let ml_dsa_suite = Suite::labeled(ml_dsa_signer.public_key(), &X25519, 1);
+        let ed25519_suite = Suite::labeled(ed25519_signer.public_key(), X25519, 0);
+        let ml_dsa_suite = Suite::labeled(ml_dsa_signer.public_key(), X25519, 1);
         let widths = [
             (&ed25519_suite, ed25519::Signature::SIZE),
             (&ml_dsa_suite, ml_dsa::Signature::<ml_dsa::MlDsa65>::SIZE),
