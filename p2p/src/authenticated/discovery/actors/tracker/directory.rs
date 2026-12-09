@@ -13,13 +13,9 @@ use crate::{
     },
     utils::PeerSetsAtIndex as PeerSetsAtIndexBase,
 };
-use commonware_codec::Encode;
-use commonware_cryptography::PublicKey;
-use commonware_runtime::{
-    Clock, IoBuf, Metrics as RuntimeMetrics, Spawner, telemetry::metrics::GaugeExt,
-};
+use commonware_runtime::{Clock, Metrics as RuntimeMetrics, Spawner, telemetry::metrics::GaugeExt};
 use commonware_utils::{
-    PrioritySet, SystemTimeExt,
+    Array, PrioritySet, SystemTimeExt,
     ordered::{Map as OrderedMap, Set as OrderedSet},
 };
 use rand::{Rng, seq::IteratorRandom};
@@ -58,7 +54,7 @@ pub struct Config {
 }
 
 /// Represents a collection of records for all peers.
-pub struct Directory<E: Rng + Clock + RuntimeMetrics, C: PublicKey, S, G> {
+pub struct Directory<E: Rng + Clock + RuntimeMetrics, C: Array, S, G> {
     context: E,
 
     /// The local node's address, signed for a suite on demand.
@@ -113,7 +109,7 @@ pub struct Directory<E: Rng + Clock + RuntimeMetrics, C: PublicKey, S, G> {
     metrics: Metrics<C>,
 }
 
-impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: PublicKey, S: Suite, G: Clone + 'static>
+impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: Array, S: Suite, G: Clone + 'static>
     Directory<E, C, S, G>
 {
     /// Create a new set of records using the given bootstrappers and local node information.
@@ -271,7 +267,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: PublicKey, S: Suite, G: Clone
     ///
     /// A record is kept under every suite its peer is accepted under that gives the peer the key
     /// its name is ([types::Keys::keyed]). A record of a peer with no such suite is dropped.
-    pub fn update_named(&mut self, infos: Vec<types::Info<C>>) {
+    pub fn update_named(&mut self, infos: Vec<types::Info<C, G>>) {
         for info in infos {
             let peer = info.public_key.clone();
             let Some(record) = self.peers.get_mut(&peer) else {
@@ -280,22 +276,12 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, C: PublicKey, S: Suite, G: Clone
 
             // The suites give the peer one key, so the one signature is a record under each.
             let keys = &self.myself.keys;
-            let signature = IoBuf::from(info.signature.encode());
             let mut updated = false;
             for suite in record.suites() {
                 if !keys.keyed(&peer, &suite) {
                     continue;
                 }
-                let Some(signature) = keys.read(&suite, &signature) else {
-                    continue;
-                };
-                let info = types::Info {
-                    ingress: info.ingress.clone(),
-                    timestamp: info.timestamp,
-                    public_key: peer.clone(),
-                    signature,
-                };
-                updated |= record.update(suite, info);
+                updated |= record.update(suite, info.clone());
             }
             if !updated {
                 continue;
@@ -811,7 +797,6 @@ mod tests {
     use super::*;
     use crate::authenticated::discovery::{actors::tracker::ingress, types};
     use commonware_actor::mailbox;
-    use commonware_codec::DecodeExt as _;
     use commonware_cryptography::{
         Signer, Verifier as _,
         secp256r1::standard::{PrivateKey, PublicKey, Signature},
@@ -832,7 +817,11 @@ mod tests {
         SocketAddr::from(([8, 8, 8, 8], 8080))
     }
 
-    fn create_info<S>(signer: &S, socket: SocketAddr, timestamp: u64) -> types::Info<S::PublicKey>
+    fn create_info<S>(
+        signer: &S,
+        socket: SocketAddr,
+        timestamp: u64,
+    ) -> types::Info<S::PublicKey, S::Signature>
     where
         S: commonware_cryptography::Signer,
     {
@@ -856,7 +845,8 @@ mod tests {
     fn new_releaser<C: commonware_cryptography::PublicKey>(
         metrics: impl commonware_runtime::Metrics,
     ) -> Releaser<C> {
-        let (tx, _rx) = mailbox::new::<ingress::Message<C, ()>>(metrics, NZUsize!(1024));
+        let (tx, _rx) =
+            mailbox::new::<ingress::Message<C, (), C::Signature>>(metrics, NZUsize!(1024));
         Releaser::new(tx)
     }
 
@@ -3172,12 +3162,6 @@ mod tests {
 
         fn keyed(&self, name: &PublicKey, suite: &u8) -> bool {
             self.supports(suite) && PrivateKey::from_seed(u64::from(*suite)).public_key() == *name
-        }
-
-        fn read(&self, suite: &u8, signature: &IoBuf) -> Option<Signature> {
-            self.supports(suite)
-                .then(|| Signature::decode(signature.clone()).ok())
-                .flatten()
         }
     }
 

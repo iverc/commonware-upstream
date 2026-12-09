@@ -555,6 +555,42 @@ impl<N: Array> Multi<N> {
             .is_ok_and(|key| mode.verify(key.as_ref(), namespace, message, signature.0.as_ref()))
     }
 
+    /// Returns a configuration whose public key type is `N`, if one was added.
+    fn named_mode(&self) -> Option<&dyn Mode> {
+        let name_type = TypeId::of::<N>();
+        self.modes
+            .iter()
+            .find(|(_, mode)| mode.key_type() == name_type)
+            .map(|(_, mode)| mode.as_ref())
+    }
+
+    /// Returns the width of a [Signature] made by a key of type `N`, or `None` if no added
+    /// configuration uses `N` as its public key type.
+    pub fn named_signature_cfg(&self) -> Option<usize> {
+        self.named_mode().map(Mode::signature_size)
+    }
+
+    /// Returns whether `signature` verifies `message` in `namespace` under the key `name`
+    /// itself is, using an added configuration whose public key type is `N`.
+    ///
+    /// Returns `false` if no added configuration uses `N` as its public key type or `name` does
+    /// not decode as a key of that type.
+    pub fn verify_named(
+        &self,
+        name: &N,
+        namespace: &[u8],
+        message: &[u8],
+        signature: &Signature,
+    ) -> bool {
+        let Some(mode) = self.named_mode() else {
+            return false;
+        };
+        let Ok(key) = mode.named(&name.encode()) else {
+            return false;
+        };
+        mode.verify(key.as_ref(), namespace, message, signature.0.as_ref())
+    }
+
     /// Returns whether the key `suite` gives the peer named `name` is `name` itself: a
     /// configuration was added for the suite, its public keys have the type of the name, and the
     /// key encodes as the name does.

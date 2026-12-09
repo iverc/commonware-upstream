@@ -1,7 +1,7 @@
 //! Tracker
 
 use crate::{Ingress, authenticated::discovery::types::Myself};
-use commonware_cryptography::PublicKey;
+use commonware_utils::Array;
 use std::{num::NonZeroUsize, time::Duration};
 
 mod actor;
@@ -21,7 +21,7 @@ pub use metadata::Metadata;
 pub use reservation::Reservation;
 
 #[derive(Clone, Debug)]
-pub struct Config<C: PublicKey, S, G> {
+pub struct Config<C: Array, S, G> {
     pub myself: Myself<C, S, G>,
     /// Each bootstrapper with its configured address and the suite that follows from its name,
     /// if one does.

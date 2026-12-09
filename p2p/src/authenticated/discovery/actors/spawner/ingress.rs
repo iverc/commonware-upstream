@@ -1,11 +1,11 @@
 use crate::authenticated::{Mailbox, discovery::actors::tracker::Reservation};
 use commonware_actor::{Feedback, Unreliable, mailbox::UnreliablePolicy};
-use commonware_cryptography::PublicKey;
 use commonware_stream::{Receiver, Sender};
+use commonware_utils::Array;
 use std::collections::VecDeque;
 
 /// Messages that can be processed by the spawner actor.
-pub enum Message<O: Sender, I: Receiver, P: PublicKey, S> {
+pub enum Message<O: Sender, I: Receiver, P: Array, S> {
     /// Notify the spawner to create a new task for the given peer.
     Spawn {
         /// The peer's public key.
@@ -19,7 +19,7 @@ pub enum Message<O: Sender, I: Receiver, P: PublicKey, S> {
     },
 }
 
-impl<P: PublicKey, S, O: Sender, I: Receiver> UnreliablePolicy for Message<O, I, P, S> {
+impl<P: Array, S, O: Sender, I: Receiver> UnreliablePolicy for Message<O, I, P, S> {
     type Overflow = VecDeque<Self>;
 
     fn handle(_overflow: &mut Self::Overflow, _message: Self) -> bool {
@@ -30,7 +30,7 @@ impl<P: PublicKey, S, O: Sender, I: Receiver> UnreliablePolicy for Message<O, I,
     }
 }
 
-impl<P: PublicKey, S: Send + 'static, O: Sender, I: Receiver> Mailbox<Message<O, I, P, S>> {
+impl<P: Array, S: Send + 'static, O: Sender, I: Receiver> Mailbox<Message<O, I, P, S>> {
     /// Send a message to the actor to spawn a new task for the given peer, whose connection was
     /// authenticated under `suite`.
     ///
@@ -58,7 +58,7 @@ mod tests {
     use commonware_actor::mailbox;
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer as _,
-        ed25519::{PrivateKey, PublicKey},
+        ed25519::{PrivateKey, PublicKey, Signature},
     };
     use commonware_runtime::{Runner as _, Spawner as _, Supervisor as _, deterministic, mocks};
     use commonware_stream::{
@@ -160,7 +160,7 @@ mod tests {
                     NZUsize!(1),
                 );
             let (tracker_sender, mut tracker_receiver) =
-                mailbox::new::<tracker::Message<PublicKey, ()>>(
+                mailbox::new::<tracker::Message<PublicKey, (), Signature>>(
                     context.child("tracker_mailbox"),
                     NZUsize!(10),
                 );

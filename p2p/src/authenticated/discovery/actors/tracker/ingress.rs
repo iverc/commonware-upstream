@@ -15,10 +15,9 @@ use commonware_actor::{
     Feedback,
     mailbox::{self, Policy},
 };
-use commonware_cryptography::{PublicKey, Verifier};
 use commonware_stream::SakeCupsSuite;
 use commonware_utils::{
-    NZUsize,
+    Array, NZUsize,
     channel::{mpsc, oneshot, ring},
     ordered::{Map, Set},
 };
@@ -32,7 +31,7 @@ use std::{
 ///
 /// `G` is the signature of an address record.
 #[derive(Debug)]
-pub enum Message<C: PublicKey, S, G = <C as Verifier>::Signature> {
+pub enum Message<C: Array, S, G> {
     /// Register a peer set at a given index.
     Register {
         index: u64,
@@ -124,7 +123,7 @@ pub enum Message<C: PublicKey, S, G = <C as Verifier>::Signature> {
     /// Notify the tracker that a [types::Payload::Peers] message has been received from a peer.
     Named {
         /// The list of peers received, each verified under the key its name is.
-        peers: Vec<types::Info<C>>,
+        peers: Vec<types::Info<C, G>>,
     },
 
     /// Notify the tracker that a [types::Payload::PeersAt] message or a greeting has been
@@ -190,7 +189,7 @@ pub enum Message<C: PublicKey, S, G = <C as Verifier>::Signature> {
     },
 }
 
-impl<C: PublicKey, S, G> Policy for Message<C, S, G> {
+impl<C: Array, S, G> Policy for Message<C, S, G> {
     type Overflow = VecDeque<Self>;
 
     fn handle(overflow: &mut Self::Overflow, message: Self) {
@@ -200,17 +199,15 @@ impl<C: PublicKey, S, G> Policy for Message<C, S, G> {
 
 /// Mailbox for sending messages to the tracker actor.
 #[derive(Debug)]
-pub struct Mailbox<C: PublicKey, S, G = <C as Verifier>::Signature>(
-    mailbox::Sender<Message<C, S, G>>,
-);
+pub struct Mailbox<C: Array, S, G>(mailbox::Sender<Message<C, S, G>>);
 
-impl<C: PublicKey, S, G> Clone for Mailbox<C, S, G> {
+impl<C: Array, S, G> Clone for Mailbox<C, S, G> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
-impl<C: PublicKey, S: Suite, G> Mailbox<C, S, G> {
+impl<C: Array, S: Suite, G> Mailbox<C, S, G> {
     pub(crate) const fn new(sender: mailbox::Sender<Message<C, S, G>>) -> Self {
         Self(sender)
     }
@@ -259,7 +256,7 @@ impl<C: PublicKey, S: Suite, G> Mailbox<C, S, G> {
 
     /// Send a `Named` message to the tracker, with entries verified under the keys their names
     /// are.
-    pub(crate) fn named(&self, peers: Vec<types::Info<C>>) -> Feedback {
+    pub(crate) fn named(&self, peers: Vec<types::Info<C, G>>) -> Feedback {
         self.0.enqueue(Message::Named { peers })
     }
 
@@ -320,17 +317,17 @@ impl<C: PublicKey, S: Suite, G> Mailbox<C, S, G> {
 ///
 /// The tracker's suite type is erased so a reservation names only its peer.
 #[derive(Clone)]
-pub struct Releaser<C: PublicKey> {
+pub struct Releaser<C: Array> {
     release: Arc<dyn Fn(Metadata<C>, u64) -> Feedback + Send + Sync>,
 }
 
-impl<C: PublicKey> fmt::Debug for Releaser<C> {
+impl<C: Array> fmt::Debug for Releaser<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Releaser").finish_non_exhaustive()
     }
 }
 
-impl<C: PublicKey> Releaser<C> {
+impl<C: Array> Releaser<C> {
     /// Create a new releaser.
     pub(crate) fn new<S: Suite, G: Send + 'static>(
         sender: mailbox::Sender<Message<C, S, G>>,
@@ -350,7 +347,7 @@ impl<C: PublicKey> Releaser<C> {
 
 /// Control messages sent by an [`Oracle`] to the tracker actor with the gossip signature type
 /// erased.
-enum OracleMessage<C: PublicKey, S> {
+enum OracleMessage<C: Array, S> {
     Register {
         index: u64,
         peers: TrackedPeers<Map<C, S>>,
@@ -381,13 +378,13 @@ enum OracleMessage<C: PublicKey, S> {
 ///
 /// `S` defaults to the suite of a [SakeCups](commonware_stream::SakeCups) network whose peers are
 /// named by their keys.
-pub struct Oracle<C: PublicKey, S = SakeCupsSuite<C>> {
+pub struct Oracle<C: Array, S = SakeCupsSuite<C>> {
     send: Arc<dyn Fn(OracleMessage<C, S>) -> Feedback + Send + Sync>,
     local: C,
     max_peers_per_set: usize,
 }
 
-impl<C: PublicKey, S> Clone for Oracle<C, S> {
+impl<C: Array, S> Clone for Oracle<C, S> {
     fn clone(&self) -> Self {
         Self {
             send: self.send.clone(),
@@ -397,7 +394,7 @@ impl<C: PublicKey, S> Clone for Oracle<C, S> {
     }
 }
 
-impl<C: PublicKey, S> fmt::Debug for Oracle<C, S> {
+impl<C: Array, S> fmt::Debug for Oracle<C, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Oracle")
             .field("local", &self.local)
@@ -406,7 +403,7 @@ impl<C: PublicKey, S> fmt::Debug for Oracle<C, S> {
     }
 }
 
-impl<C: PublicKey, S: Suite> Oracle<C, S> {
+impl<C: Array, S: Suite> Oracle<C, S> {
     pub(super) fn new<G: Send + 'static>(
         sender: mailbox::Sender<Message<C, S, G>>,
         local: C,
@@ -486,7 +483,7 @@ impl<C: PublicKey, S: Suite> Oracle<C, S> {
     }
 }
 
-impl<C: PublicKey, S: Suite> crate::Provider for Oracle<C, S> {
+impl<C: Array, S: Suite> crate::Provider for Oracle<C, S> {
     type Name = C;
 
     async fn peer_set(&mut self, id: u64) -> Option<TrackedPeers<Set<Self::Name>>> {
@@ -508,7 +505,7 @@ impl<C: PublicKey, S: Suite> crate::Provider for Oracle<C, S> {
     }
 }
 
-impl<C: PublicKey, S: Named<C>> crate::Manager for Oracle<C, S> {
+impl<C: Array, S: Named<C>> crate::Manager for Oracle<C, S> {
     fn track<R>(&mut self, index: u64, peers: R) -> Feedback
     where
         R: Into<TrackedPeers<Set<Self::Name>>> + Send,
@@ -518,7 +515,7 @@ impl<C: PublicKey, S: Named<C>> crate::Manager for Oracle<C, S> {
     }
 }
 
-impl<C: PublicKey, S: Suite> crate::Blocker for Oracle<C, S> {
+impl<C: Array, S: Suite> crate::Blocker for Oracle<C, S> {
     type Name = C;
 
     fn block(&mut self, public_key: Self::Name) -> Feedback {
@@ -538,19 +535,17 @@ mod tests {
     use crate::Manager as _;
     use commonware_cryptography::{
         Signer as _,
-        ed25519::{PrivateKey, PublicKey},
+        ed25519::{PrivateKey, PublicKey, Signature},
     };
     use commonware_utils::{NZUsize, ordered::Set};
 
-    fn oracle(
-        local: PublicKey,
-        max_peers_per_set: usize,
-    ) -> (
-        Oracle<PublicKey, ()>,
-        mailbox::Receiver<Message<PublicKey, ()>>,
-    ) {
-        let (sender, receiver) =
-            mailbox::new::<Message<PublicKey, ()>>(crate::utils::mocks::Metrics, NZUsize!(1));
+    type TestReceiver = mailbox::Receiver<Message<PublicKey, (), Signature>>;
+
+    fn oracle(local: PublicKey, max_peers_per_set: usize) -> (Oracle<PublicKey, ()>, TestReceiver) {
+        let (sender, receiver) = mailbox::new::<Message<PublicKey, (), Signature>>(
+            crate::utils::mocks::Metrics,
+            NZUsize!(1),
+        );
         (Oracle::new(sender, local, max_peers_per_set), receiver)
     }
 

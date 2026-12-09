@@ -1,5 +1,4 @@
-use commonware_cryptography::PublicKey;
-use commonware_utils::ordered::Set as OrderedSet;
+use commonware_utils::{Array, ordered::Set as OrderedSet};
 use std::ops::Deref;
 
 // Use chunk size of 1 to minimize encoded size.
@@ -8,7 +7,7 @@ type BitMap = commonware_utils::bitmap::BitMap<1>;
 /// Ordered list of peers with a bitmap of gossip knowledge per slot.
 ///
 /// This is distinct from [`commonware_utils::ordered::Set`], which is only the ordered keys.
-pub struct BitSet<P: PublicKey> {
+pub struct BitSet<P: Array> {
     /// The list of peers, sorted and deduplicated.
     ordered: OrderedSet<P>,
 
@@ -16,7 +15,7 @@ pub struct BitSet<P: PublicKey> {
     knowledge: BitMap,
 }
 
-impl<P: PublicKey> BitSet<P> {
+impl<P: Array> BitSet<P> {
     /// Creates a new [BitSet] for the given index.
     pub fn new(ordered: OrderedSet<P>) -> Self {
         let knowledge = BitMap::zeroes(ordered.len() as u64);
@@ -52,7 +51,7 @@ impl<P: PublicKey> BitSet<P> {
     }
 }
 
-impl<'a, P: PublicKey> IntoIterator for &'a BitSet<P> {
+impl<'a, P: Array> IntoIterator for &'a BitSet<P> {
     type Item = &'a P;
     type IntoIter = std::slice::Iter<'a, P>;
 
@@ -61,7 +60,7 @@ impl<'a, P: PublicKey> IntoIterator for &'a BitSet<P> {
     }
 }
 
-impl<P: PublicKey> std::ops::Index<usize> for BitSet<P> {
+impl<P: Array> std::ops::Index<usize> for BitSet<P> {
     type Output = P;
 
     fn index(&self, index: usize) -> &Self::Output {
@@ -69,7 +68,7 @@ impl<P: PublicKey> std::ops::Index<usize> for BitSet<P> {
     }
 }
 
-impl<P: PublicKey> Deref for BitSet<P> {
+impl<P: Array> Deref for BitSet<P> {
     type Target = OrderedSet<P>;
 
     fn deref(&self) -> &Self::Target {

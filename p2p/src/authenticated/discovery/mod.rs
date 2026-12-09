@@ -183,7 +183,7 @@
 //! strictly newer than that of the record held under the suite of the connection.
 //!
 //! To initiate the discovery process, a peer needs a list of `bootstrappers` (defined in
-//! [Config]): known peer public keys and their corresponding socket addresses. The peer attempts
+//! [Config]): known peer names and their corresponding socket addresses. The peer attempts
 //! to dial these bootstrappers, performs the handshake, sends its own `Info`, and then sends a
 //! `BitVec` for the relevant peer set(s) (initially only knowing its own address, marked as '1').
 //! It then waits for responses, learning about other peers through the `Payload::Peers` and
@@ -197,7 +197,7 @@
 //! _Note: If a peer (listener) receives a connection request from another peer (dialer) that
 //! belongs to a tracked peer set, the listener will accept the connection, even if the
 //! listener itself hasn't yet learned about that specific peer set (or has an older version). The
-//! core requirement is that the listener recognizes the *dialer's public key* as belonging to
+//! core requirement is that the listener recognizes the *dialer's name* as belonging to
 //! *some* authorized set it tracks (see `actors::tracker::Actor`). This mechanism allows peers
 //! with more up-to-date peer set information to connect and propagate that information, enabling
 //! the listener to potentially learn about newer sets it is part of._
@@ -369,13 +369,14 @@
 //! ```
 
 use commonware_codec::{Encode, EncodeSize, FixedSize, Read, Write};
-use commonware_cryptography::{Cipher, Kem, PublicKey, Signer, Verifier};
+use commonware_cryptography::{Cipher, Kem, Signer, Verifier};
 use commonware_macros::stability;
 use commonware_stream::{
     Handshake as StreamHandshake, Upgrader as StreamUpgrader,
     cups::{self, Cups},
     sake::{self, Sake},
 };
+use commonware_utils::Array;
 use std::{any::TypeId, fmt::Debug};
 
 mod actors;
@@ -394,7 +395,7 @@ pub use config::{Bootstrapper, Config};
 pub use network::Network;
 
 /// Signs and verifies discovery address records under the key a suite `S` gives a peer `N`.
-pub trait Records<N: PublicKey, S>: Clone + Send + Sync + 'static {
+pub trait Records<N: Array, S>: Clone + Send + Sync + 'static {
     /// Signature over an address record.
     type Signature: Clone + Debug + PartialEq + Send + Sync + 'static + Write + EncodeSize + Read;
 
@@ -439,17 +440,37 @@ pub trait Records<N: PublicKey, S>: Clone + Send + Sync + 'static {
     ///
     /// Returns `false` if there is no configuration for the suite.
     fn keyed(&self, name: &N, suite: &S) -> bool;
+
+    /// Returns the configuration to read a [Self::Signature] made by a key of the name's own type
+    /// (for legacy `Peers` gossip), or `None` when peer names are not signing keys.
+    fn named_signature_cfg(&self) -> Option<<Self::Signature as Read>::Cfg> {
+        None
+    }
+
+    /// Returns whether `signature` verifies `message` in `namespace` under the key `name`
+    /// itself is.
+    ///
+    /// Returns `false` when peer names are not signing keys or `name` does not decode as one.
+    fn verify_named(
+        &self,
+        _name: &N,
+        _namespace: &[u8],
+        _message: &[u8],
+        _signature: &Self::Signature,
+    ) -> bool {
+        false
+    }
 }
 
 /// An upgrader that authenticates connections and signs and verifies discovery address records
 /// under the same suites.
-pub trait Upgrader: StreamUpgrader<Name: PublicKey> + Records<Self::Name, Self::Suite> {}
+pub trait Upgrader: StreamUpgrader<Name: Array> + Records<Self::Name, Self::Suite> {}
 
-impl<U> Upgrader for U where U: StreamUpgrader<Name: PublicKey> + Records<U::Name, U::Suite> {}
+impl<U> Upgrader for U where U: StreamUpgrader<Name: Array> + Records<U::Name, U::Suite> {}
 
 /// Signs with the one signer whatever the suite, and verifies under the key [sake::Suite::key]
 /// gives the name.
-impl<S: Signer, K: Kem, N: PublicKey> Records<N, sake::Suite<S::PublicKey>> for Sake<S, K, N> {
+impl<S: Signer, K: Kem, N: Array> Records<N, sake::Suite<S::PublicKey>> for Sake<S, K, N> {
     type Signature = S::Signature;
 
     fn signature_cfg(&self, _: &sake::Suite<S::PublicKey>) -> Option<()> {
@@ -498,13 +519,30 @@ impl<S: Signer, K: Kem, N: PublicKey> Records<N, sake::Suite<S::PublicKey>> for 
                 sake::Suite::Labeled { key, .. } => key.encode() == name.encode(),
             }
     }
+
+    fn named_signature_cfg(&self) -> Option<()> {
+        (TypeId::of::<S::PublicKey>() == TypeId::of::<N>()).then_some(())
+    }
+
+    fn verify_named(
+        &self,
+        name: &N,
+        namespace: &[u8],
+        message: &[u8],
+        signature: &S::Signature,
+    ) -> bool {
+        TypeId::of::<S::PublicKey>() == TypeId::of::<N>()
+            && sake::Suite::<S::PublicKey>::Keyed { version: None }
+                .key(&name.encode())
+                .is_ok_and(|key| key.verify(namespace, message, signature))
+    }
 }
 
 /// Signs with the signer of the configuration a suite selects, and verifies under that
 /// configuration alone. A signature reads at the width of that configuration, so a record reads
 /// the same as one a [Sake] with that signer makes.
 #[stability(ALPHA)]
-impl<N: PublicKey> Records<N, sake::multi::Suite> for sake::Multi<N> {
+impl<N: Array> Records<N, sake::multi::Suite> for sake::Multi<N> {
     type Signature = sake::multi::Signature;
 
     fn signature_cfg(&self, suite: &sake::multi::Suite) -> Option<usize> {
@@ -543,12 +581,26 @@ impl<N: PublicKey> Records<N, sake::multi::Suite> for sake::Multi<N> {
     fn keyed(&self, name: &N, suite: &sake::multi::Suite) -> bool {
         Self::keyed(self, name, suite)
     }
+
+    fn named_signature_cfg(&self) -> Option<usize> {
+        Self::named_signature_cfg(self)
+    }
+
+    fn verify_named(
+        &self,
+        name: &N,
+        namespace: &[u8],
+        message: &[u8],
+        signature: &sake::multi::Signature,
+    ) -> bool {
+        Self::verify_named(self, name, namespace, message, signature)
+    }
 }
 
 /// Signs and verifies with the handshake, under the handshake's part of each suite.
 impl<H, C: Cipher> Records<H::Name, cups::Suite<H::Suite>> for Cups<H, C>
 where
-    H: StreamHandshake<Name: PublicKey> + Records<H::Name, H::Suite>,
+    H: StreamHandshake<Name: Array> + Records<H::Name, H::Suite>,
 {
     type Signature = H::Signature;
 
@@ -589,6 +641,21 @@ where
     fn keyed(&self, name: &H::Name, suite: &cups::Suite<H::Suite>) -> bool {
         self.handshake.keyed(name, &suite.handshake)
     }
+
+    fn named_signature_cfg(&self) -> Option<<H::Signature as Read>::Cfg> {
+        self.handshake.named_signature_cfg()
+    }
+
+    fn verify_named(
+        &self,
+        name: &H::Name,
+        namespace: &[u8],
+        message: &[u8],
+        signature: &H::Signature,
+    ) -> bool {
+        self.handshake
+            .verify_named(name, namespace, message, signature)
+    }
 }
 
 #[cfg(test)]
@@ -622,6 +689,7 @@ mod tests {
         channel::mpsc,
         hostname,
         ordered::{Map, Set},
+        sequence::FixedBytes,
     };
     use rand_core::{CryptoRng, Rng};
     use std::{
@@ -3230,7 +3298,7 @@ mod tests {
     }
 
     /// Waits until `receiver` has heard `stage` from every one of `peers`.
-    async fn hear_from<P: PublicKey>(receiver: &mut channels::Receiver<P>, peers: &[P], stage: u8) {
+    async fn hear_from<P: Array>(receiver: &mut channels::Receiver<P>, peers: &[P], stage: u8) {
         let mut heard = HashSet::new();
         while !peers.iter().all(|peer| heard.contains(peer)) {
             let (from, message) = receiver.recv().await.unwrap();
@@ -3573,7 +3641,7 @@ mod tests {
     /// stock [Sake] with that signer signs, byte for byte, and that each reads and verifies the
     /// other's.
     #[test]
-    fn test_multi_and_stock_records_are_identical() {
+    fn test_sake_and_multi_records_match() {
         let signer = ed25519::PrivateKey::from_seed(0);
         let name = signer.public_key();
         let stock = Config::test(signer.clone(), local_address(0), Vec::new(), 0).handshake;
@@ -3619,14 +3687,15 @@ mod tests {
                 .unwrap();
         assert!(read_by_multi.verify(&multi, &multi_suite, GOSSIP_NAMESPACE));
         let read_by_stock =
-            types::Info::<ed25519::PublicKey>::decode(multi_record.encode()).unwrap();
+            types::Info::<ed25519::PublicKey, ed25519::Signature>::decode(multi_record.encode())
+                .unwrap();
         assert!(read_by_stock.verify(&stock, &stock_suite, GOSSIP_NAMESPACE));
     }
 
     /// Checks that stock [SakeCups] peers and [sake::Multi] peers on keyed Ed25519 suites read
     /// each other's records and discover each other.
     #[test_traced]
-    fn test_stock_and_multi_peers_discover_each_other() {
+    fn test_sake_and_multi_discovery() {
         deterministic::Runner::timed(Duration::from_secs(300)).start(|context| async move {
             let peers = MultiPeers::new(4, 4200);
             let names = peers.names();
@@ -3719,6 +3788,72 @@ mod tests {
             assert!(before.is_some());
             context.sleep(Duration::from_secs(30)).await;
             assert_eq!(connected_at(&context.encode(), 1, &names[0]), before);
+        });
+    }
+
+    /// Checks that peers named by a plain non-key [Array] type discover each other through a
+    /// bootstrapper and exchange messages over [sake::Multi].
+    #[test_traced]
+    fn test_opaque_name_discovery() {
+        const PEERS: u16 = 3;
+        const BASE_PORT: u16 = 4400;
+        deterministic::Runner::timed(Duration::from_secs(120)).start(|context| async move {
+            let keys: Vec<_> = (0..PEERS)
+                .map(|i| ed25519::PrivateKey::from_seed(u64::from(i)))
+                .collect();
+            let names: Vec<FixedBytes<32>> = (0..PEERS)
+                .map(|i| {
+                    let mut bytes = [0u8; 32];
+                    bytes[0..2].copy_from_slice(&i.to_be_bytes());
+                    FixedBytes::new(bytes)
+                })
+                .collect();
+            let suites = Map::from_iter_dedup(names.iter().zip(&keys).map(|(name, key)| {
+                (
+                    name.clone(),
+                    cups::Suite {
+                        handshake: sake::multi::Suite::labeled(key.public_key(), sake::X25519, 0),
+                        version: None,
+                    },
+                )
+            }));
+
+            // Every peer bootstraps from the first.
+            let mut receivers = Vec::new();
+            for (i, key) in keys.iter().enumerate() {
+                let context = context.child("peer").with_attribute("index", i);
+                let bootstrappers = if i == 0 {
+                    Vec::new()
+                } else {
+                    vec![(names[0].clone(), local_address(BASE_PORT).into())]
+                };
+                let port = BASE_PORT + u16::try_from(i).unwrap();
+                let handshake = sake::Multi::new(
+                    names[i].clone(),
+                    Duration::from_secs(5),
+                    Duration::from_secs(10),
+                )
+                .with(key.clone(), sake::X25519, sake::Version::V1);
+                let mut config = Config::local(
+                    Cups::<_, ChaCha20Poly1305>::new(handshake, cups::Version::V1),
+                    b"test_non_key_array_namespace",
+                    local_address(port),
+                    local_address(port),
+                    bootstrappers,
+                    NZUsize!(usize::from(PEERS)),
+                    MAX_MESSAGE_SIZE,
+                    NZUsize!(1_000),
+                );
+                tune(&mut config);
+                let (network, mut oracle) = Network::new(context.child("network"), config);
+                oracle.track_suites(0, suites.clone());
+                receivers.push(broadcast(&context, network, Arc::default()));
+            }
+
+            // Every peer discovers and hears from every other.
+            for (i, receiver) in receivers.iter_mut().enumerate() {
+                hear_from(receiver, &others(&names, i), 0).await;
+            }
         });
     }
 }
