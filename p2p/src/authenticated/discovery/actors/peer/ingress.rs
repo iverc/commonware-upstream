@@ -19,22 +19,13 @@ pub enum Message<N: Array, S, G> {
 
     /// Send a list of [types::Info] for one peer set to the peer.
     PeersAt(types::PeersAt<N, G>),
-
-    /// Kill the peer actor.
-    Kill,
 }
 
 impl<N: Array, S, G> UnreliablePolicy for Message<N, S, G> {
     type Overflow = VecDeque<Self>;
 
-    fn handle(overflow: &mut Self::Overflow, message: Self) -> bool {
-        if matches!(message, Self::Kill) {
-            overflow.clear();
-            overflow.push_back(message);
-            true
-        } else {
-            false
-        }
+    fn handle(_overflow: &mut Self::Overflow, _message: Self) -> bool {
+        false
     }
 }
 
@@ -44,17 +35,8 @@ pub struct Mailbox<N: Array, S, G> {
 }
 
 impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
-    #[cfg(test)]
-    pub fn new(
-        metrics: impl Metrics,
-        size: NonZeroUsize,
-    ) -> (Self, mailbox::UnreliableReceiver<Message<N, S, G>>) {
-        let (mailbox, receiver, _) = Self::with_kill(metrics, size);
-        (mailbox, receiver)
-    }
-
     #[allow(clippy::type_complexity)]
-    pub(crate) fn with_kill(
+    pub(crate) fn new(
         metrics: impl Metrics,
         size: NonZeroUsize,
     ) -> (
@@ -81,7 +63,6 @@ impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
 
     pub fn kill(&self) {
         self.kill.trigger();
-        let _ = self.sender.enqueue(Message::Kill);
     }
 }
 
@@ -107,17 +88,18 @@ mod tests {
     use commonware_utils::NZUsize;
 
     #[test]
-    fn kill_retained_on_overflow() {
-        let (mailbox, mut receiver) = Mailbox::<ed25519::PublicKey, (), ed25519::Signature>::new(
-            crate::utils::mocks::Metrics,
-            NZUsize!(1),
-        );
+    fn kill_bypasses_full_gossip_mailbox() {
+        let (mailbox, mut receiver, mut killed) =
+            Mailbox::<ed25519::PublicKey, (), ed25519::Signature>::new(
+                crate::utils::mocks::Metrics,
+                NZUsize!(1),
+            );
         mailbox.peers(Vec::new());
         mailbox.peers(Vec::new());
         mailbox.kill();
 
+        assert_eq!(killed.try_recv(), Ok(()));
         assert!(matches!(receiver.try_recv(), Ok(Message::Peers(_))));
-        assert!(matches!(receiver.try_recv(), Ok(Message::Kill)));
         assert!(receiver.try_recv().is_err());
     }
 }

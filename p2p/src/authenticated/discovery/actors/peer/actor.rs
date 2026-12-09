@@ -69,7 +69,7 @@ impl<N: Array, S: Send + Sync + 'static, G: Write + EncodeSize + Send + 'static>
         self.receiver.try_recv().ok()
     }
 
-    fn encode(&self, msg: Message<N, S, G>) -> Option<IoBufs> {
+    fn encode(&self, msg: Message<N, S, G>) -> IoBufs {
         let (counter, payload) = match msg {
             Message::BitVec(bit_vec, sets) => {
                 *self.held.lock() = Some(sets);
@@ -77,10 +77,9 @@ impl<N: Array, S: Send + Sync + 'static, G: Write + EncodeSize + Send + 'static>
             }
             Message::Peers(peers) => (&self.peers, types::Payload::Peers(peers)),
             Message::PeersAt(peers) => (&self.peers_at, types::Payload::PeersAt(peers)),
-            Message::Kill => return None,
         };
         counter.inc();
-        Some(payload.encode_iobufs())
+        payload.encode_iobufs()
     }
 }
 
@@ -119,7 +118,7 @@ where
         Relay<EncodedData>,
     ) {
         let (control_sender, control_receiver, killed) =
-            Mailbox::with_kill(context.child("mailbox"), cfg.mailbox_size);
+            Mailbox::new(context.child("mailbox"), cfg.mailbox_size);
         let (relay, receivers) = Relay::new(context.child("relay"), cfg.mailbox_size);
         (
             Self {
@@ -143,11 +142,19 @@ where
         )
     }
 
+    /// Returns `true` if the peer has already been killed or its mailbox dropped.
+    pub fn is_killed(&mut self) -> bool {
+        !matches!(
+            self.killed.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        )
+    }
+
     /// Runs the connection with `peer` that reservation `id` holds, authenticated under `suite`.
     /// Gossip requests carry `id` so the tracker answers on this connection.
     #[allow(clippy::too_many_arguments)]
     pub async fn run<S: Sender, R: Receiver>(
-        self,
+        mut self,
         peer: U::Name,
         suite: U::Suite,
         id: u64,
@@ -156,6 +163,9 @@ where
         tracker: tracker::Mailbox<U::Name, U::Suite, U::Signature>,
         channels: Channels<U::Name>,
     ) -> Result<(), Error<S::Error, R::Error>> {
+        // Abort before spawning I/O handlers if the peer was already killed or disconnected.
+        connection::check_killed(&peer, &mut self.killed)?;
+
         // Create per-connection counters and attach to shared inbound rate limiters
         let sent_messages = &self.sent_messages;
         let (received, rate_limited) = (&self.received_messages, &self.rate_limited);
@@ -179,7 +189,7 @@ where
         let received_greeting =
             received.get_or_create_owned(&metrics::Message::new_greeting(&peer));
         let mut outbox = Outbox::new(
-            peer.clone(),
+            &peer,
             gossip,
             self.receivers,
             inbox.channels(),
@@ -237,7 +247,7 @@ where
                     // drain already-queued messages into one `send_many` call.
                     msg = outbox.recv() => {
                         outbox.push(msg)?;
-                        outbox.fill()?;
+                        outbox.fill();
                         conn_sender
                             .send_many(outbox.drain())
                             .await
