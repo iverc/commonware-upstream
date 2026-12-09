@@ -1684,8 +1684,8 @@ mod tests {
                 handshake,
                 version: None,
             };
-            let keyed = suite(multi::Suite::keyed::<ed25519::PublicKey, _>(&X25519, None));
-            let labeled = |key: &MlDsa| suite(multi::Suite::labeled(key.public_key(), &X25519, 1));
+            let keyed = suite(multi::Suite::keyed::<ed25519::PublicKey, _>(X25519, None));
+            let labeled = |key: &MlDsa| suite(multi::Suite::labeled(key.public_key(), X25519, 1));
 
             // The first peer is named by its Ed25519 key. The name of the second is a label for
             // its ML-DSA-65 key.

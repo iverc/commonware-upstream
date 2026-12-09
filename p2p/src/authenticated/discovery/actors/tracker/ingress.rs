@@ -463,7 +463,7 @@ impl<C: PublicKey, S: Suite> Oracle<C, S> {
     /// ```
     ///
     /// A bootstrapper that no tracked peer set names is reached under the suite the handshake gives
-    /// its name ([Records::named](crate::authenticated::discovery::Records::named)), and not at
+    /// its name ([Records::default_suite](crate::authenticated::discovery::Records::default_suite)), and not at
     /// all if it gives none. A peer set that registers another suite for a bootstrapper ends that
     /// for good, unless both suites give the bootstrapper the key its name is.
     ///

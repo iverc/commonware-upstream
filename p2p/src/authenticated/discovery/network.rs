@@ -126,7 +126,13 @@ where
         let bootstrappers = cfg
             .bootstrappers
             .iter()
-            .map(|(peer, ingress)| (peer.clone(), ingress.clone(), cfg.handshake.named(peer)))
+            .map(|(peer, ingress)| {
+                (
+                    peer.clone(),
+                    ingress.clone(),
+                    cfg.handshake.default_suite(peer),
+                )
+            })
             .collect();
         let (tracker, tracker_mailbox, oracle) = tracker::Actor::new(
             context.child("tracker"),

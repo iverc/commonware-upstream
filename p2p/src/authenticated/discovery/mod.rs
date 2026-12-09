@@ -29,7 +29,7 @@
 //!
 //! Peer sets registered through [`Manager::track`](crate::Manager::track) carry the suite that
 //! follows from each peer's name ([`Named`]). A bootstrapper that no tracked set names is reached
-//! under the suite the handshake gives its name ([`Records::named`]). On a
+//! under the suite the handshake gives its name ([`Records::default_suite`]). On a
 //! [`SakeCups`](commonware_stream::SakeCups) network whose peers are named by their keys (the name
 //! type is the key type), both give the suite that says the peer holds the key it is named by. A
 //! handshake whose names select no suite, such as `sake::Multi`, reaches a bootstrapper only while
@@ -189,7 +189,7 @@
 //! It then waits for responses, learning about other peers through the `Payload::Peers` and
 //! `Payload::PeersAt` messages received. Bootstrapper information is persisted, and connections
 //! to them are maintained even if they aren't part of any tracked peer sets, as long as the
-//! handshake gives their names a suite ([`Records::named`]) that no peer set has refuted. A
+//! handshake gives their names a suite ([`Records::default_suite`]) that no peer set has refuted. A
 //! bootstrapper without such a suite is dialed and accepted only while a tracked set names it,
 //! under that set's suite, at its configured address until a record of it is held. Different peers
 //! can have different bootstrapper lists.
@@ -425,7 +425,7 @@ pub trait Records<N: PublicKey, S>: Clone + Send + Sync + 'static {
     /// [Network] reaches a bootstrapper that no tracked peer set names under this suite, and
     /// not at all while there is none. It stops for good once a peer set registers another suite
     /// for the bootstrapper, unless both suites give it the key its name is.
-    fn named(&self, name: &N) -> Option<S>;
+    fn default_suite(&self, name: &N) -> Option<S>;
 
     /// Returns whether the key `suite` gives the peer named `name` is `name` itself, as a key of
     /// the name's own type.
@@ -477,7 +477,7 @@ impl<N: PublicKey> Records<N, sake::Suite> for Sake<N> {
         Self::verify(self, name, suite, namespace, message, signature)
     }
 
-    fn named(&self, name: &N) -> Option<sake::Suite> {
+    fn default_suite(&self, name: &N) -> Option<sake::Suite> {
         Self::default_suite(self, name)
     }
 
@@ -523,12 +523,8 @@ where
     }
 
     /// Returns the suite of the handshake that follows from the name, with no record version.
-    fn named(&self, name: &H::Name) -> Option<cups::Suite<H::Suite>> {
-        let handshake = self.handshake.named(name)?;
-        Some(cups::Suite {
-            handshake,
-            version: None,
-        })
+    fn default_suite(&self, name: &H::Name) -> Option<cups::Suite<H::Suite>> {
+        self.handshake.default_suite(name).map(cups::Suite::new)
     }
 
     fn keyed(&self, name: &H::Name, suite: &cups::Suite<H::Suite>) -> bool {
@@ -3025,11 +3021,11 @@ mod tests {
         for seed in 0..4 {
             let name = ed25519::PrivateKey::from_seed(seed).public_key();
             assert_eq!(
-                Records::named(&stock, &name),
+                Records::default_suite(&stock, &name),
                 Some(<SakeCupsSuite<_> as Named<_>>::named(&name))
             );
             assert_eq!(
-                Records::named(&stock.handshake, &name),
+                Records::default_suite(&stock.handshake, &name),
                 Some(sake::Suite::Keyed { version: None })
             );
         }
@@ -3047,8 +3043,8 @@ mod tests {
             },
             cups::Version::V1,
         );
-        assert_eq!(Records::named(&labeled.handshake, &name), None);
-        assert_eq!(Records::named(&labeled, &name), None);
+        assert_eq!(Records::default_suite(&labeled.handshake, &name), None);
+        assert_eq!(Records::default_suite(&labeled, &name), None);
 
         // A name alone selects no configuration of Multi.
         let multi = Cups::<_, ChaCha20Poly1305>::new(
@@ -3060,8 +3056,11 @@ mod tests {
             .with(signer.clone(), sake::X25519, sake::Version::V1),
             cups::Version::V1,
         );
-        assert_eq!(Records::named(&multi, &signer.public_key()), None);
-        assert_eq!(Records::named(&multi.handshake, &signer.public_key()), None);
+        assert_eq!(Records::default_suite(&multi, &signer.public_key()), None);
+        assert_eq!(
+            Records::default_suite(&multi.handshake, &signer.public_key()),
+            None
+        );
     }
 
     /// Checks which suites give a peer the key its name is. Under [Sake] a keyed suite does at
@@ -3107,7 +3106,7 @@ mod tests {
             version: sake::Version::V1,
         };
         let keyed = sake::Suite::Keyed { version: None };
-        assert_eq!(Records::named(&typed, &wide), Some(keyed.clone()));
+        assert_eq!(Records::default_suite(&typed, &wide), Some(keyed.clone()));
         assert!(!Records::keyed(&typed, &wide, &keyed));
 
         // A handshake of several configurations, under Cups.
@@ -3124,8 +3123,8 @@ mod tests {
             handshake,
             version: None,
         };
-        let keyed = sake::multi::Suite::keyed::<ed25519::PublicKey, _>(&sake::X25519, None);
-        let label = sake::multi::Suite::labeled(other, &sake::X25519, 0);
+        let keyed = sake::multi::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
+        let label = sake::multi::Suite::labeled(other, sake::X25519, 0);
         assert!(Records::keyed(&multi, &name, &suite(keyed)));
         assert!(!Records::keyed(&multi, &name, &suite(label)));
     }
@@ -3280,7 +3279,7 @@ mod tests {
         fn ed25519_set(&self) -> Map<ed25519::PublicKey, MultiSuite> {
             Map::from_iter_dedup(self.names().into_iter().map(|name| {
                 let handshake =
-                    sake::multi::Suite::keyed::<ed25519::PublicKey, _>(&sake::X25519, None);
+                    sake::multi::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
                 (
                     name,
                     cups::Suite {
@@ -3295,7 +3294,7 @@ mod tests {
         fn secp256r1_set(&self) -> Map<ed25519::PublicKey, MultiSuite> {
             Map::from_iter_dedup(self.names().into_iter().zip(&self.secp256r1).map(
                 |(name, key)| {
-                    let handshake = sake::multi::Suite::labeled(key.public_key(), &sake::X25519, 1);
+                    let handshake = sake::multi::Suite::labeled(key.public_key(), sake::X25519, 1);
                     (
                         name,
                         cups::Suite {
@@ -3531,7 +3530,7 @@ mod tests {
         );
         let stock_suite = SakeCupsSuite::keyed();
         let multi_suite = cups::Suite {
-            handshake: sake::multi::Suite::keyed::<ed25519::PublicKey, _>(&sake::X25519, None),
+            handshake: sake::multi::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None),
             version: None,
         };
         let stock_record = types::Myself {
