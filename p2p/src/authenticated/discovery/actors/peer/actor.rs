@@ -1805,7 +1805,11 @@ mod tests {
                         ctx,
                         STREAM_NAMESPACE,
                         MAX_MESSAGE_SIZE,
-                        |_| async move { Some(non_empty_vec![SakeCupsSuite::keyed()]) },
+                        |_| async move {
+                            Some(non_empty_vec![SakeCupsSuite::keyed::<PublicKey, _>(
+                                sake::X25519
+                            )])
+                        },
                         remote_stream,
                         remote_sink,
                     )
@@ -1818,7 +1822,7 @@ mod tests {
                     STREAM_NAMESPACE,
                     MAX_MESSAGE_SIZE,
                     remote_pk.clone(),
-                    SakeCupsSuite::keyed(),
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                     local_stream,
                     local_sink,
                 )
@@ -1848,7 +1852,7 @@ mod tests {
                 peer_actor
                     .run(
                         local_pk,
-                        SakeCupsSuite::keyed(),
+                        SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                         0,
                         my_greeting,
                         (StalledSender(Some(entered_tx)), remote_receiver),
