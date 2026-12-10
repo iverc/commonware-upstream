@@ -1374,7 +1374,7 @@ mod tests {
             IP_NAMESPACE,
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9090),
             context.current().epoch_millis(),
-            |namespace, message| sign(&signer, namespace, message),
+            |namespace, message| sign(signer, namespace, message),
         )
     }
 

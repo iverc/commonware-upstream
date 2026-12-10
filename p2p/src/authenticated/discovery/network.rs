@@ -447,7 +447,7 @@ mod tests {
             let keyed = SakeCupsSuite::named::<PublicKey, _>(sake::X25519);
             assert_eq!(
                 network.tracker_mailbox.acceptable(boot.clone()).await,
-                [keyed.clone()]
+                std::slice::from_ref(&keyed)
             );
             let (_reservation, suite) = network
                 .tracker_mailbox
