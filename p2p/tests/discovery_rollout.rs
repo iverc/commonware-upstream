@@ -1,5 +1,5 @@
 //! Checks a staged move of a running `discovery` network from the stock Ed25519 handshake to
-//! [Multi], then to ML-DSA-65 keys, through the public API alone.
+//! a multi-configuration [Sake], then to ML-DSA-65 keys, through the public API alone.
 //!
 //! Discovery registers no addresses. A node learns them from address records that other nodes
 //! relay. A record signed by the key its name is verifies under the name alone. Any other is
@@ -65,7 +65,7 @@ use commonware_runtime::{
 use commonware_stream::{
     Upgrader,
     cups::{self, Cups},
-    sake::{self, Multi},
+    sake::{self, Sake},
 };
 use commonware_utils::{
     NZU32, NZUsize,
@@ -95,8 +95,8 @@ const GOSSIP: Duration = Duration::from_secs(1);
 /// registers for a name says whether the name is the key the peer holds or a label for another.
 type Name = ed25519::PublicKey;
 
-/// Upgrader of a peer that moved to [Multi].
-type Rollout = Cups<Multi<Name>, ChaCha20Poly1305>;
+/// Upgrader of a peer that moved to multi-configuration [Sake].
+type Rollout = Cups<Sake<Name>, ChaCha20Poly1305>;
 
 /// Upgrader that records what [Recorded] records, each dial that failed, and each address record
 /// it verified.
@@ -464,7 +464,7 @@ fn members(peers: &[Peer], set: u64) -> Vec<usize> {
 
 /// Returns the suite the peer at `local` registers for the peer at `peer` in peer set `set`.
 ///
-/// Set 1 gives a pair the current suite if both ran [Multi] when it was first registered, and the
+/// Set 1 gives a pair the current suite if both ran [Rollout] when it was first registered, and the
 /// legacy suite otherwise. A stock node registers names alone there, which gives the same keys and
 /// versions as the legacy suite. Every other set gives every peer the same suite on every node:
 ///
@@ -570,7 +570,7 @@ fn logged(
         .any(|(l, p, s)| *l == names[local] && *p == names[peer] && s == suite)
 }
 
-/// Checks every handshake a peer on [Multi] completed from log position `since`. Each ran under the
+/// Checks every handshake a peer on [Rollout] completed from log position `since`. Each ran under the
 /// suite `expect` gives its pair, and none completed for a pair it gives none. Each peer in
 /// `started` completed one with every other running peer.
 fn check(
@@ -684,7 +684,7 @@ fn check_opened(
     }
 }
 
-/// Returns the connections of peers on [Multi] that closed from log position `closes`, as
+/// Returns the connections of peers on [Rollout] that closed from log position `closes`, as
 /// (local, peer, suite).
 fn closed_since(world: &World, names: &[Name], closes: usize) -> Vec<(usize, usize, Suite)> {
     let position = |name: &Name| names.iter().position(|n| n == name).unwrap();
