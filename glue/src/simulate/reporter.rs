@@ -7,7 +7,7 @@
 
 use super::tracker::FinalizationUpdate;
 use commonware_actor::Feedback;
-use commonware_consensus::{Block, Reporter, marshal::Update};
+use commonware_consensus::{Block, Reporter, simplex::marshal::Update};
 use commonware_utils::{Array, channel::mpsc};
 
 /// Wraps another [`Reporter`] and forwards marshal [`Update`]

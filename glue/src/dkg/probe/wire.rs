@@ -6,8 +6,8 @@ use commonware_codec::{
 };
 use commonware_consensus::{
     Epochable as _,
-    marshal::core::{ExpectedCommitment, Variant},
     simplex::{
+        marshal::core::{ExpectedCommitment, Variant},
         scheme::Scheme,
         types::{Finalization, Proposal},
     },
