@@ -1,4 +1,4 @@
-use crate::authenticated::{connection::KillSwitch, discovery::types};
+use crate::authenticated::{connection::Kill, discovery::types};
 use commonware_actor::mailbox::{self, UnreliablePolicy};
 use commonware_runtime::Metrics;
 use commonware_utils::{Array, channel::oneshot};
@@ -31,7 +31,7 @@ impl<N: Array, S, G> UnreliablePolicy for Message<N, S, G> {
 
 pub struct Mailbox<N: Array, S, G> {
     sender: mailbox::UnreliableSender<Message<N, S, G>>,
-    kill: KillSwitch,
+    kill: Kill,
 }
 
 impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
@@ -45,7 +45,7 @@ impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
         oneshot::Receiver<()>,
     ) {
         let (sender, receiver) = mailbox::new_unreliable(metrics, size);
-        let (kill, killed) = KillSwitch::new();
+        let (kill, killed) = Kill::new();
         (Self { sender, kill }, receiver, killed)
     }
 
