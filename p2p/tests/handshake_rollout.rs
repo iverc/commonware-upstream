@@ -1088,7 +1088,7 @@ fn stock_peers_move_to_new_versions() {
         // connection made at V0 only after a handshake at V1 completed.
         let log = (used.lock().len(), closed.lock().len());
         let v1 = current_suite();
-        let default_suite = SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519);
+        let default_suite = SakeCupsSuite::named::<ed25519::PublicKey, _>(sake::X25519);
         let upgraded: Vec<_> = (0..keys.len())
             .map(|index| {
                 let suite = if index == 0 {
@@ -1212,10 +1212,7 @@ fn stock_peer_changes_key_and_keeps_name() {
                         Address::Symmetric(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), *port));
                     (
                         names[index].clone(),
-                        (
-                            address,
-                            SakeCupsSuite::labeled(key.clone(), sake::X25519, 0),
-                        ),
+                        (address, SakeCupsSuite::keyed(key.clone(), sake::X25519, 0)),
                     )
                 })
                 .collect();
@@ -1231,7 +1228,7 @@ fn stock_peer_changes_key_and_keeps_name() {
         assert!(used.lock().contains(&(
             names[0].clone(),
             names[2].clone(),
-            SakeCupsSuite::labeled(old.clone(), sake::X25519, 0)
+            SakeCupsSuite::keyed(old.clone(), sake::X25519, 0)
         )));
 
         // A second node takes the name with a new key, and every peer registers it. The node that
@@ -1250,7 +1247,7 @@ fn stock_peer_changes_key_and_keeps_name() {
             let connection = (
                 names[0].clone(),
                 names[2].clone(),
-                SakeCupsSuite::labeled(key.clone(), sake::X25519, 0),
+                SakeCupsSuite::keyed(key.clone(), sake::X25519, 0),
             );
             let opened = used.lock().iter().filter(|c| **c == connection).count();
             let shut = closed
@@ -1278,7 +1275,7 @@ fn stock_peer_changes_key_and_keeps_name() {
             used.lock()[since..].iter().any(|(local, peer, suite)| {
                 *local != names[2]
                     && *peer == names[2]
-                    && suite.handshake == sake::Suite::labeled(old.clone(), sake::X25519, 0)
+                    && suite.handshake == sake::Suite::keyed(old.clone(), sake::X25519, 0)
             })
         };
         assert!(
@@ -1294,7 +1291,7 @@ fn stock_peer_changes_key_and_keeps_name() {
             closed.lock()[closes..].iter().any(|(l, peer, suite, _)| {
                 l == local
                     && *peer == names[2]
-                    && suite.handshake == sake::Suite::labeled(old.clone(), sake::X25519, 0)
+                    && suite.handshake == sake::Suite::keyed(old.clone(), sake::X25519, 0)
             })
         };
         while !(closed_old(&names[0]) && closed_old(&names[1])) {

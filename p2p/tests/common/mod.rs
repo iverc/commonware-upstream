@@ -22,7 +22,7 @@ pub type Suite = SakeCupsSuite;
 
 /// Returns the suite of a peer named by its Ed25519 key, with X25519, SAKE V0, and CUPS V0.
 pub fn legacy_suite() -> Suite {
-    cups::Suite::new(sake::Suite::keyed::<ed25519::PublicKey, _>(
+    cups::Suite::new(sake::Suite::named::<ed25519::PublicKey, _>(
         sake::X25519,
         Some(sake::Version::V0),
     ))
@@ -31,7 +31,7 @@ pub fn legacy_suite() -> Suite {
 
 /// Returns the suite of a peer named by its Ed25519 key, with X25519, SAKE V1, and CUPS V1.
 pub fn current_suite() -> Suite {
-    cups::Suite::new(sake::Suite::keyed::<ed25519::PublicKey, _>(
+    cups::Suite::new(sake::Suite::named::<ed25519::PublicKey, _>(
         sake::X25519,
         Some(sake::Version::V1),
     ))
@@ -41,7 +41,7 @@ pub fn current_suite() -> Suite {
 /// Returns the suite of a peer whose name is a label for the ML-DSA-65 `key`, with ML-KEM-768
 /// and CUPS V1. A labeled suite runs SAKE V2.
 pub fn post_quantum_suite(key: ml_dsa::PublicKey<MlDsa65>) -> Suite {
-    cups::Suite::new(sake::Suite::labeled(key, MlKem768, 0)).with_version(cups::Version::V1)
+    cups::Suite::new(sake::Suite::keyed(key, MlKem768, 0)).with_version(cups::Version::V1)
 }
 
 /// Handshakes of upgrader `U` as (local name, peer name, suite).
