@@ -1,6 +1,6 @@
 use crate::{Ingress, authenticated::discovery::types};
 #[cfg(test)]
-use commonware_cryptography::{ChaCha20Poly1305, Signer};
+use commonware_cryptography::{ChaCha20Poly1305, PublicKey, Signer};
 use commonware_runtime::Quota;
 use commonware_stream::Upgrader;
 #[cfg(test)]

@@ -378,10 +378,10 @@ mod tests {
         Receiver as _,
         authenticated::{data::Data, discovery::actors::tracker, router},
     };
-    use commonware_codec::{Encode, Error as CodecError, varint::UInt};
+    use commonware_codec::{Decode, Encode, Error as CodecError, FixedSize, varint::UInt};
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer,
-        ed25519::{PrivateKey, PublicKey, Signature},
+        ed25519::{PrivateKey, PublicKey, Signature as Ed25519Signature},
     };
     use commonware_macros::select;
     use commonware_runtime::{
@@ -391,7 +391,7 @@ mod tests {
     use commonware_stream::{
         SakeCups, SakeCupsSuite, Upgrader as StreamUpgrader,
         cups::{self, Cups},
-        sake::{self, Sake},
+        sake::{self, Sake, Signature},
         utils::Timeout,
     };
     use commonware_utils::{
@@ -408,10 +408,18 @@ mod tests {
     const MAX_MESSAGE_SIZE: u32 = 64 * 1024;
 
     /// Handshake of a peer named by its key.
-    type TestUpgrader = SakeCups<PrivateKey, ChaCha20Poly1305>;
+    type TestUpgrader = SakeCups<PublicKey, ChaCha20Poly1305>;
 
     /// Suite of [TestUpgrader].
-    type Suite = SakeCupsSuite<PublicKey>;
+    type Suite = SakeCupsSuite;
+
+    fn sign(signer: &PrivateKey, namespace: &[u8], message: &[u8]) -> Signature {
+        Signature::decode_cfg(
+            signer.sign(namespace, message).encode(),
+            &Ed25519Signature::SIZE,
+        )
+        .unwrap()
+    }
 
     fn default_peer_config(
         context: impl Metrics,
@@ -544,7 +552,7 @@ mod tests {
                     IP_NAMESPACE,
                     SocketAddr::from(([127, 0, 0, 1], 8080 + index as u16)),
                     context.current().epoch_millis(),
-                    |namespace, message| signer.sign(namespace, message),
+                    |namespace, message| sign(&signer, namespace, message),
                 );
                 let mut channels = create_channels(context.child("channels"));
                 let (_, receiver) =
@@ -558,7 +566,7 @@ mod tests {
                 tasks.push(context.spawn(move |_| {
                     actor.run(
                         peer,
-                        SakeCupsSuite::keyed(),
+                        SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                         0,
                         greeting,
                         connection,
@@ -673,7 +681,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch().as_millis() as u64,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
 
             // Create tracker mailbox
@@ -700,7 +708,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed(),
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -789,7 +797,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch().as_millis() as u64,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
 
             // Create tracker mailbox
@@ -821,7 +829,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed(),
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -915,7 +923,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch().as_millis() as u64,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
 
             // Create tracker mailbox
@@ -935,7 +943,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch().as_millis() as u64,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
             if mismatch {
                 wrong_greeting.public_key = wrong_pk;
@@ -952,7 +960,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed(),
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -1048,7 +1056,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch().as_millis() as u64,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
 
             let (tracker_mailbox, _tracker_receiver) =
@@ -1078,7 +1086,7 @@ mod tests {
                         IP_NAMESPACE,
                         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                         0,
-                        |namespace, message| signer.sign(namespace, message),
+                        |namespace, message| sign(&signer, namespace, message),
                     ));
                 local_sender
                     .send(greeting_payload.encode())
@@ -1097,7 +1105,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk_clone.clone(),
-                    SakeCupsSuite::keyed(),
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -1195,7 +1203,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch_millis(),
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
             let (tracker_mailbox, _tracker_receiver) =
                 mailbox::new::<tracker::Message<PublicKey, Suite, Signature>>(
@@ -1214,7 +1222,7 @@ mod tests {
                     IP_NAMESPACE,
                     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                     0,
-                    |namespace, message| signer.sign(namespace, message),
+                    |namespace, message| sign(&signer, namespace, message),
                 ));
                 local_sender
                     .send(greeting.encode())
@@ -1230,7 +1238,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed(),
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -1290,14 +1298,11 @@ mod tests {
         } else {
             sake::Version::V2(0)
         };
-        let remote = Sake {
-            name,
+        let remote = Sake::new(name, Duration::from_secs(10), Duration::from_secs(10)).with(
             signer,
-            kem: sake::X25519,
-            synchrony_bound: Duration::from_secs(10),
-            max_handshake_age: Duration::from_secs(10),
+            sake::X25519,
             version,
-        };
+        );
         let remote = Timeout::new(
             Cups::<_, ChaCha20Poly1305>::new(remote, cups::Version::V1),
             Duration::from_secs(10),
@@ -1308,7 +1313,7 @@ mod tests {
                 STREAM_NAMESPACE,
                 MAX_MESSAGE_SIZE,
                 local_pk,
-                SakeCupsSuite::keyed(),
+                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
                 remote_stream,
                 remote_sink,
             )
@@ -1335,7 +1340,7 @@ mod tests {
             IP_NAMESPACE,
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
             context.current().epoch_millis(),
-            |namespace, message| local.sign(namespace, message),
+            |namespace, message| sign(&local, namespace, message),
         );
         let (actor, mailbox, relay) = Actor::<deterministic::Context, TestUpgrader>::new(
             context.child("peer"),
@@ -1369,7 +1374,7 @@ mod tests {
             IP_NAMESPACE,
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9090),
             context.current().epoch_millis(),
-            |namespace, message| signer.sign(namespace, message),
+            |namespace, message| sign(&signer, namespace, message),
         )
     }
 
@@ -1384,8 +1389,8 @@ mod tests {
             max_bit_vec: 128,
             max_peers: 10,
             max_data_length: MAX_MESSAGE_SIZE as usize,
-            greeting: Some(()),
-            peers: Some(()),
+            greeting: Some(Ed25519Signature::SIZE),
+            peers: Some(Ed25519Signature::SIZE),
             peers_at: None,
         };
         let mut received = 0;
@@ -1494,14 +1499,14 @@ mod tests {
             remote_pk.clone(),
             remote_signer.clone(),
             local.clone(),
-            SakeCupsSuite::keyed(),
+            SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
         )
         .await;
         let mut running = start(
             context,
             local,
             remote_pk.clone(),
-            SakeCupsSuite::keyed(),
+            SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
             connection,
         );
         let greeting = record(context, remote_pk, &remote_signer);
@@ -1509,7 +1514,7 @@ mod tests {
         assert_tracked(
             &tracked(&mut running.1).await,
             &greeting,
-            &SakeCupsSuite::keyed(),
+            &SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
         );
         (remote, running)
     }
@@ -1545,7 +1550,7 @@ mod tests {
             let key = PrivateKey::from_seed(1);
             let local = PrivateKey::from_seed(2);
             let name = name_signer.public_key();
-            let suite = SakeCupsSuite::labeled(key.public_key(), 0);
+            let suite = SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0);
             let (mut remote, connection) = connect(
                 &context,
                 name.clone(),
@@ -1622,8 +1627,8 @@ mod tests {
             // Two sets register a label under different keys. Ask for the first, then the second.
             let name = PrivateKey::from_seed(100).public_key();
             let (key_a, key_b) = (PrivateKey::from_seed(10), PrivateKey::from_seed(11));
-            let suite_a = SakeCupsSuite::labeled(key_a.public_key(), 0);
-            let suite_b = SakeCupsSuite::labeled(key_b.public_key(), 0);
+            let suite_a = SakeCupsSuite::labeled(key_a.public_key(), sake::X25519, 0);
+            let suite_b = SakeCupsSuite::labeled(key_b.public_key(), sake::X25519, 0);
             let held = sets([
                 (0, name.clone(), suite_a.clone()),
                 (1, name.clone(), suite_b),
@@ -1677,7 +1682,7 @@ mod tests {
             // Ask for set 0, then for set 1 with set 0 evicted.
             let name = PrivateKey::from_seed(100).public_key();
             let key = PrivateKey::from_seed(10);
-            let suite = SakeCupsSuite::labeled(key.public_key(), 0);
+            let suite = SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0);
             mailbox.bit_vec(bit_vec(0), sets([(0, name.clone(), suite.clone())]));
             mailbox.bit_vec(bit_vec(1), sets([(1, name.clone(), suite.clone())]));
             bit_vecs(&mut remote, 2).await;
@@ -1710,8 +1715,16 @@ mod tests {
 
             // Two sets name different peers by their keys. Ask for the first, then the second.
             let (leaving, joining) = (PrivateKey::from_seed(10), PrivateKey::from_seed(11));
-            let first = (0, leaving.public_key(), SakeCupsSuite::keyed());
-            let second = (1, joining.public_key(), SakeCupsSuite::keyed());
+            let first = (
+                0,
+                leaving.public_key(),
+                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+            );
+            let second = (
+                1,
+                joining.public_key(),
+                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+            );
             mailbox.bit_vec(bit_vec(0), sets([first.clone()]));
             mailbox.bit_vec(bit_vec(1), sets([first, second]));
             bit_vecs(&mut remote, 2).await;

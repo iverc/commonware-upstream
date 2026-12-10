@@ -339,8 +339,11 @@ mod tests {
         Ingress, Manager,
         authenticated::discovery::{actors::peer, types::Info},
     };
-    use commonware_codec::Encode;
-    use commonware_cryptography::{ChaCha20Poly1305, Signer, ed25519::PrivateKey};
+    use commonware_codec::{Decode, Encode, FixedSize};
+    use commonware_cryptography::{
+        ChaCha20Poly1305, Signer,
+        ed25519::{PrivateKey, PublicKey, Signature},
+    };
     use commonware_runtime::{Runner, Supervisor as _, deterministic};
     use commonware_stream::{SakeCupsSuite, cups, cups::Cups, sake, sake::Sake};
     use commonware_utils::NZUsize;
@@ -380,11 +383,16 @@ mod tests {
             let ingress = Ingress::from(address);
             let message = (ingress, timestamp).encode();
             let namespace = b"discovery-test_TRACKER_IP";
+            let peer_sig = sake::Signature::decode_cfg(
+                peer_signer.sign(namespace, &message).encode(),
+                &Signature::SIZE,
+            )
+            .unwrap();
             let peer_info = Info {
                 ingress: address.into(),
                 timestamp,
                 public_key: peer.clone(),
-                signature: peer_signer.sign(namespace, &message),
+                signature: peer_sig,
             };
             assert!(
                 network
@@ -396,21 +404,25 @@ mod tests {
             // Check that the greeting uses the upgrader's identity and the gossip namespace.
             network.tracker.start();
             oracle.track(0, Set::try_from([local.clone(), peer.clone()]).unwrap());
+            let keyed = SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519);
             let _reservation = network
                 .tracker_mailbox
-                .listen(peer.clone(), SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519))
+                .listen(peer.clone(), keyed.clone())
                 .await
                 .unwrap();
             let (mailbox, _receiver) = peer::Mailbox::new(context.child("peer"), NZUsize!(1));
             let greeting = network
                 .tracker_mailbox
-                .connect(peer, SakeCupsSuite::keyed(), mailbox, false)
+                .connect(peer, keyed, mailbox, false)
                 .await
                 .unwrap();
             assert_eq!(greeting.public_key, local);
             assert_eq!(greeting.ingress, address.into());
             assert_eq!(greeting.timestamp, timestamp);
-            assert_eq!(greeting.signature, signer.sign(namespace, &message));
+            assert_eq!(
+                greeting.signature.encode(),
+                signer.sign(namespace, &message).encode()
+            );
         });
     }
 
@@ -432,16 +444,17 @@ mod tests {
             );
             let (network, _oracle) = Network::new(context.child("network"), cfg);
             network.tracker.start();
+            let keyed = SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519);
             assert_eq!(
                 network.tracker_mailbox.acceptable(boot.clone()).await,
-                [SakeCupsSuite::keyed()]
+                [keyed.clone()]
             );
             let (_reservation, suite) = network
                 .tracker_mailbox
                 .dial(boot)
                 .await
                 .expect("bootstrapper must reserve");
-            assert_eq!(suite, SakeCupsSuite::keyed());
+            assert_eq!(suite, keyed);
         });
     }
 

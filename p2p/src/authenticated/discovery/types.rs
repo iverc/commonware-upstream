@@ -878,7 +878,7 @@ mod tests {
         MAX_PAYLOAD_OVERHEAD,
         data::allocations::{allocation_calls_during, frame},
     };
-    use commonware_codec::{Decode, DecodeExt};
+    use commonware_codec::Decode;
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer, ed25519,
         secp256r1::standard::{PrivateKey, PublicKey, Signature},
@@ -889,7 +889,7 @@ mod tests {
     use commonware_stream::{
         SakeCups, SakeCupsSuite, Upgrader as _,
         cups::{self, Cups},
-        sake::{self, Multi, Sake, X25519, multi},
+        sake::{self, Sake, X25519},
     };
     use commonware_utils::{hostname, test_rng};
     use std::{net::SocketAddr, time::Duration};
@@ -897,21 +897,29 @@ mod tests {
     const NAMESPACE: &[u8] = b"test";
 
     /// Handshake of a peer named by its key.
-    type TestUpgrader = SakeCups<PrivateKey, ChaCha20Poly1305>;
+    type TestUpgrader = SakeCups<PublicKey, ChaCha20Poly1305>;
 
     /// Returns the handshake of the holder of `signer`, named by its key.
     fn upgrader(signer: PrivateKey) -> TestUpgrader {
         Cups::new(
-            Sake {
-                name: signer.public_key(),
-                signer,
-                kem: sake::X25519,
-                synchrony_bound: Duration::from_secs(5),
-                max_handshake_age: Duration::from_secs(10),
-                version: sake::Version::V1,
-            },
+            Sake::new(
+                signer.public_key(),
+                Duration::from_secs(5),
+                Duration::from_secs(10),
+            )
+            .with(signer, sake::X25519, sake::Version::V1),
             cups::Version::V1,
         )
+    }
+
+    /// Wraps a secp256r1 signature as a [sake::Signature].
+    fn sake_sig(sig: Signature) -> sake::Signature {
+        sake::Signature::decode_cfg(sig.encode(), &Signature::SIZE).unwrap()
+    }
+
+    /// Returns the keyed secp256r1 suite for [TestUpgrader].
+    fn keyed_suite() -> SakeCupsSuite {
+        SakeCupsSuite::keyed::<PublicKey, _>(X25519)
     }
 
     /// Reads the signature of a record naming any peer, for the peer set at `index`.
@@ -923,7 +931,7 @@ mod tests {
     fn validate(
         validator: &InfoVerifier<TestUpgrader>,
         clock: &impl Clock,
-        infos: Vec<Info<PublicKey, Signature>>,
+        infos: Vec<Info<PublicKey, sake::Signature>>,
     ) -> Result<(), Error> {
         validator.validate_peers(clock, &infos)
     }
@@ -1319,7 +1327,7 @@ mod tests {
                 NAMESPACE,
                 SocketAddr::from(([8, 8, 8, 8], 8080)),
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             assert!(validate(&validator, &context, vec![peer]).is_ok());
         });
@@ -1341,7 +1349,7 @@ mod tests {
                     NAMESPACE,
                     addr_a,
                     timestamp,
-                    |namespace, message| signer_a.sign(namespace, message),
+                    |namespace, message| sake_sig(signer_a.sign(namespace, message)),
                 );
                 let signer_b = PrivateKey::random(&mut context);
                 let peer_b = Info::sign(
@@ -1349,7 +1357,7 @@ mod tests {
                     NAMESPACE,
                     addr_b,
                     timestamp,
-                    |namespace, message| signer_b.sign(namespace, message),
+                    |namespace, message| sake_sig(signer_b.sign(namespace, message)),
                 );
                 vec![peer_a, peer_b]
             };
@@ -1377,7 +1385,7 @@ mod tests {
                 NAMESPACE,
                 SocketAddr::from(([203, 0, 113, 1], 8080)),
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             let err = validate(&validator, &context, vec![peer]).unwrap_err();
             assert!(matches!(err, Error::ReceivedSelf));
@@ -1405,7 +1413,7 @@ mod tests {
                 NAMESPACE,
                 SocketAddr::from(([198, 51, 100, 1], 8080)),
                 future_timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             let err = validate(&validator, &context, vec![peer]).unwrap_err();
             assert!(matches!(err, Error::SynchronyBound));
@@ -1438,7 +1446,7 @@ mod tests {
                 NAMESPACE,
                 SocketAddr::from(([198, 51, 100, 1], 8080)),
                 past_timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             assert!(validate(&validator, &context, vec![peer]).is_ok());
         });
@@ -1462,7 +1470,7 @@ mod tests {
                 b"wrong-namespace",
                 SocketAddr::from(([8, 8, 4, 4], 8080)),
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             let err = validate(&validator, &context, vec![peer]).unwrap_err();
             assert!(matches!(err, Error::InvalidSignature));
@@ -1484,13 +1492,13 @@ mod tests {
                 NAMESPACE,
                 dns_ingress.clone(),
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
 
             assert_eq!(peer.ingress, dns_ingress);
             assert_eq!(peer.timestamp, timestamp);
             assert_eq!(peer.public_key, signer.public_key());
-            assert!(peer.verify(&upgrader(signer), &SakeCupsSuite::keyed(), NAMESPACE));
+            assert!(peer.verify(&upgrader(signer), &keyed_suite(), NAMESPACE));
         });
     }
 
@@ -1509,16 +1517,17 @@ mod tests {
                 NAMESPACE,
                 dns_ingress.clone(),
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             let encoded = original.encode();
-            let decoded = Info::<PublicKey, Signature>::decode(encoded).unwrap();
+            let decoded =
+                Info::<PublicKey, sake::Signature>::decode_cfg(encoded, &Signature::SIZE).unwrap();
 
             assert_eq!(decoded.ingress, dns_ingress);
             assert_eq!(decoded.timestamp, timestamp);
             assert_eq!(decoded.public_key, original.public_key);
             assert_eq!(decoded.signature, original.signature);
-            assert!(decoded.verify(&upgrader(signer), &SakeCupsSuite::keyed(), NAMESPACE));
+            assert!(decoded.verify(&upgrader(signer), &keyed_suite(), NAMESPACE));
         });
     }
 
@@ -1544,7 +1553,7 @@ mod tests {
                 NAMESPACE,
                 dns_ingress,
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             assert!(validate(&validator, &context, vec![peer]).is_ok());
         });
@@ -1572,7 +1581,7 @@ mod tests {
                 NAMESPACE,
                 dns_ingress,
                 timestamp,
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             assert!(
                 validate(&validator, &context, vec![peer]).is_ok(),
@@ -1601,11 +1610,11 @@ mod tests {
                 NAMESPACE,
                 SocketAddr::from(([8, 8, 8, 8], 8080)),
                 context.current().epoch_millis(),
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sake_sig(signer.sign(namespace, message)),
             );
             assert!(
                 validator
-                    .validate_info(&context, &greeting, &SakeCupsSuite::keyed())
+                    .validate_info(&context, &greeting, &keyed_suite())
                     .is_ok()
             );
             assert!(matches!(
@@ -1668,11 +1677,11 @@ mod tests {
     #[test]
     fn test_peers_at_reads_each_signature_at_its_suite_width() {
         type MlDsa = ml_dsa::PrivateKey<ml_dsa::MlDsa65>;
-        type MultiUpgrader = Cups<Multi<ed25519::PublicKey>, ChaCha20Poly1305>;
+        type MultiUpgrader = SakeCups<ed25519::PublicKey, ChaCha20Poly1305>;
 
         deterministic::Runner::default().start(|context| async move {
             let upgrader = |ed25519: ed25519::PrivateKey, ml_dsa: MlDsa| -> MultiUpgrader {
-                let handshake = Multi::new(
+                let handshake = Sake::new(
                     ed25519.public_key(),
                     Duration::from_secs(5),
                     Duration::from_secs(10),
@@ -1685,8 +1694,8 @@ mod tests {
                 handshake,
                 version: None,
             };
-            let keyed = suite(multi::Suite::keyed::<ed25519::PublicKey, _>(X25519, None));
-            let labeled = |key: &MlDsa| suite(multi::Suite::labeled(key.public_key(), X25519, 1));
+            let keyed = suite(sake::Suite::keyed::<ed25519::PublicKey, _>(X25519, None));
+            let labeled = |key: &MlDsa| suite(sake::Suite::labeled(key.public_key(), X25519, 1));
 
             // The first peer is named by its Ed25519 key. The name of the second is a label for
             // its ML-DSA-65 key.
@@ -1711,7 +1720,7 @@ mod tests {
                 first.signature.encode_size(),
                 second.signature.encode_size()
             );
-            let message = Payload::<_, multi::Signature>::PeersAt(PeersAt {
+            let message = Payload::<_, sake::Signature>::PeersAt(PeersAt {
                 index: 3,
                 peers: vec![first, second],
             })
@@ -1752,7 +1761,7 @@ mod tests {
 
             // A verifier without the ML-DSA-65 configuration refuses the second record for its
             // suite.
-            let ed25519_only = Multi::new(
+            let ed25519_only = Sake::new(
                 verifier.me.clone(),
                 Duration::from_secs(5),
                 Duration::from_secs(10),
@@ -1773,7 +1782,7 @@ mod tests {
                 peers_at: Some((3, partial.signatures(Arc::new(both)))),
             };
             assert!(matches!(
-                Payload::<_, multi::Signature>::decode_cfg(message.clone(), &cfg),
+                Payload::<_, sake::Signature>::decode_cfg(message.clone(), &cfg),
                 Err(CodecError::Wrapped("PeersAt", err))
                     if matches!(err.downcast_ref::<Error>(), Some(Error::UnsupportedSuite))
             ));

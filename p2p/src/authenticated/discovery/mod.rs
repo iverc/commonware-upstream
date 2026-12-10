@@ -514,7 +514,7 @@ impl<N: Array> Records<N, sake::Suite> for Sake<N> {
         name: &N,
         namespace: &[u8],
         message: &[u8],
-        signature: &sake::multi::Signature,
+        signature: &sake::Signature,
     ) -> bool {
         Self::verify_named(self, name, namespace, message, signature)
     }
@@ -594,7 +594,7 @@ mod tests {
         },
     };
     use commonware_actor::{Feedback, Unreliable};
-    use commonware_codec::{Decode as _, DecodeExt as _, Encode as _};
+    use commonware_codec::{Decode as _, DecodeExt as _, Encode as _, FixedSize as _};
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer, ed25519,
         secp256r1::{recoverable, standard},
@@ -2999,34 +2999,26 @@ mod tests {
     const GOSSIP_NAMESPACE: &[u8] = b"gossip";
     const GOSSIP_MESSAGE: &[u8] = b"message";
 
-    /// Checks that [Sake] signs with its one signer and verifies under the key a suite gives a
-    /// name: the name itself under a keyed suite, the suite's key under a labeled one, and nothing
-    /// under a keyed suite whose name is not a key.
+    /// Checks that [Sake] signs with the signer of the configuration a suite selects and verifies
+    /// under the key a suite gives a name: the name itself under a keyed suite, the suite's key
+    /// under a labeled one, and nothing under a keyed suite whose name is not a key.
     #[test]
     fn test_sake_verifies_under_the_suite_key() {
         let signer = ed25519::PrivateKey::from_seed(0);
         let key = signer.public_key();
-        let keyed = sake::Suite::Keyed { version: None };
-        let labeled = sake::Suite::Labeled {
-            key: key.clone(),
-            scheme: 0,
-        };
-        let other = sake::Suite::Labeled {
-            key: ed25519::PrivateKey::from_seed(1).public_key(),
-            scheme: 0,
-        };
-        fn sake<N>(
-            name: N,
-            signer: ed25519::PrivateKey,
-        ) -> Sake<ed25519::PrivateKey, sake::X25519, N> {
-            Sake {
-                name,
+        let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
+        let labeled = sake::Suite::labeled(key.clone(), sake::X25519, 0);
+        let other = sake::Suite::labeled(
+            ed25519::PrivateKey::from_seed(1).public_key(),
+            sake::X25519,
+            0,
+        );
+        fn sake<N>(name: N, signer: ed25519::PrivateKey) -> Sake<N> {
+            Sake::new(name, Duration::from_secs(5), Duration::from_secs(10)).with(
                 signer,
-                kem: sake::X25519,
-                synchrony_bound: Duration::from_secs(5),
-                max_handshake_age: Duration::from_secs(10),
-                version: sake::Version::V1,
-            }
+                sake::X25519,
+                sake::Version::V1,
+            )
         }
 
         // A peer named by its key verifies under a keyed suite.
@@ -3058,10 +3050,11 @@ mod tests {
         assert!(verify(&labeled));
     }
 
-    /// Checks the suite each handshake gives a peer from its name alone. [Sake] gives the keyed
-    /// suite that names no version to a name that is a key of its signer's type and nothing to
-    /// another name, [Cups] adds no record version, and [sake::Multi] gives nothing. For
-    /// [SakeCups] the suite is the one [Named] gives.
+    /// Checks the suite each handshake gives a peer from its name alone. A single-configuration
+    /// [Sake] gives the keyed suite that names no version to a name that is a key of its signer's
+    /// type and nothing to another name, [Cups] adds no record version, and a multi-configuration
+    /// [Sake] gives nothing. For single-configuration [SakeCups] the suite is the one [Named]
+    /// gives.
     #[test]
     fn test_suite_follows_from_the_name() {
         let signer = ed25519::PrivateKey::from_seed(0);
@@ -3072,38 +3065,40 @@ mod tests {
             let name = ed25519::PrivateKey::from_seed(seed).public_key();
             assert_eq!(
                 Records::default_suite(&stock, &name),
-                Some(<SakeCupsSuite<_> as Named<_>>::named(&name))
+                Some(<SakeCupsSuite as Named<_>>::named(&name))
             );
             assert_eq!(
                 Records::default_suite(&stock.handshake, &name),
-                Some(sake::Suite::Keyed { version: None })
+                Some(sake::Suite::keyed::<ed25519::PublicKey, _>(
+                    sake::X25519,
+                    None
+                ))
             );
         }
 
         // A secp256r1 name is not the encoding of an Ed25519 key, so it gives no suite.
         let name = standard::PrivateKey::from_seed(0).public_key();
         let labeled = Cups::<_, ChaCha20Poly1305>::new(
-            Sake {
-                name: name.clone(),
-                signer: signer.clone(),
-                kem: sake::X25519,
-                synchrony_bound: Duration::from_secs(5),
-                max_handshake_age: Duration::from_secs(10),
-                version: sake::Version::V1,
-            },
+            Sake::new(
+                name.clone(),
+                Duration::from_secs(5),
+                Duration::from_secs(10),
+            )
+            .with(signer.clone(), sake::X25519, sake::Version::V1),
             cups::Version::V1,
         );
         assert_eq!(Records::default_suite(&labeled.handshake, &name), None);
         assert_eq!(Records::default_suite(&labeled, &name), None);
 
-        // A name alone selects no configuration of Multi.
+        // A name alone selects no configuration when multiple configurations are added.
         let multi = Cups::<_, ChaCha20Poly1305>::new(
-            sake::Multi::new(
+            Sake::new(
                 signer.public_key(),
                 Duration::from_secs(5),
                 Duration::from_secs(10),
             )
-            .with(signer.clone(), sake::X25519, sake::Version::V1),
+            .with(signer.clone(), sake::X25519, sake::Version::V1)
+            .with(Secp256r1::from_seed(0), sake::X25519, sake::Version::V1),
             cups::Version::V1,
         );
         assert_eq!(Records::default_suite(&multi, &signer.public_key()), None);
@@ -3116,21 +3111,19 @@ mod tests {
     /// Checks which suites give a peer the key its name is. Under [Sake] a keyed suite does at
     /// any version, and so does a label for the name's own key. A label for another key does not,
     /// and no suite does when names are not of the type of the signer's keys, although the two
-    /// types encode alike. [Cups] answers as its handshake does, also over [sake::Multi].
+    /// types encode alike. [Cups] answers as its handshake does, including with multiple
+    /// configurations.
     #[test]
     fn test_keyed_suites_give_the_name_as_the_key() {
         let signer = ed25519::PrivateKey::from_seed(0);
         let name = ed25519::PrivateKey::from_seed(1).public_key();
         let other = ed25519::PrivateKey::from_seed(2).public_key();
-        let labeled = |key: &ed25519::PublicKey| sake::Suite::Labeled {
-            key: key.clone(),
-            scheme: 0,
-        };
+        let labeled = |key: &ed25519::PublicKey| sake::Suite::labeled(key.clone(), sake::X25519, 0);
 
         // Names are keys of the signer's type.
         let stock = Config::test(signer.clone(), local_address(0), Vec::new(), 0).handshake;
         for version in [None, Some(sake::Version::V0), Some(sake::Version::V1)] {
-            let keyed = sake::Suite::Keyed { version };
+            let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, version);
             assert!(Records::keyed(&stock.handshake, &name, &keyed));
         }
         assert!(Records::keyed(&stock.handshake, &name, &labeled(&name)));
@@ -3139,7 +3132,7 @@ mod tests {
             handshake,
             version: Some(cups::Version::V0),
         };
-        let keyed = sake::Suite::Keyed { version: None };
+        let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
         assert!(Records::keyed(&stock, &name, &suite(keyed)));
         assert!(!Records::keyed(&stock, &name, &suite(labeled(&other))));
 
@@ -3147,34 +3140,33 @@ mod tests {
         // that suite gives is not the name.
         let key = recoverable::PrivateKey::from_seed(0);
         let wide = standard::PublicKey::decode(key.public_key().encode()).unwrap();
-        let typed = Sake {
-            name: wide.clone(),
-            signer: key,
-            kem: sake::X25519,
-            synchrony_bound: Duration::from_secs(5),
-            max_handshake_age: Duration::from_secs(10),
-            version: sake::Version::V1,
-        };
-        let keyed = sake::Suite::Keyed { version: None };
+        let typed = Sake::new(
+            wide.clone(),
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+        )
+        .with(key, sake::X25519, sake::Version::V1);
+        let keyed = sake::Suite::keyed::<recoverable::PublicKey, _>(sake::X25519, None);
         assert_eq!(Records::default_suite(&typed, &wide), Some(keyed.clone()));
         assert!(!Records::keyed(&typed, &wide, &keyed));
 
         // A handshake of several configurations, under Cups.
         let multi = Cups::<_, ChaCha20Poly1305>::new(
-            sake::Multi::new(
+            Sake::new(
                 signer.public_key(),
                 Duration::from_secs(5),
                 Duration::from_secs(10),
             )
-            .with(signer, sake::X25519, sake::Version::V1),
+            .with(signer, sake::X25519, sake::Version::V1)
+            .with(Secp256r1::from_seed(0), sake::X25519, sake::Version::V1),
             cups::Version::V1,
         );
         let suite = |handshake| cups::Suite {
             handshake,
             version: None,
         };
-        let keyed = sake::multi::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
-        let label = sake::multi::Suite::labeled(other, sake::X25519, 0);
+        let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
+        let label = sake::Suite::labeled(other, sake::X25519, 0);
         assert!(Records::keyed(&multi, &name, &suite(keyed)));
         assert!(!Records::keyed(&multi, &name, &suite(label)));
     }
@@ -3255,10 +3247,12 @@ mod tests {
             let names: Vec<_> = (0..PEERS)
                 .map(|i| ed25519::PrivateKey::from_seed(100 + u64::from(i)).public_key())
                 .collect();
-            let suites =
-                Map::from_iter_dedup(names.iter().zip(&keys).map(|(name, key)| {
-                    (name.clone(), SakeCupsSuite::labeled(key.public_key(), 0))
-                }));
+            let suites = Map::from_iter_dedup(names.iter().zip(&keys).map(|(name, key)| {
+                (
+                    name.clone(),
+                    SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0),
+                )
+            }));
 
             // Every peer bootstraps from the first.
             let mut receivers = Vec::new();
@@ -3270,13 +3264,23 @@ mod tests {
                     vec![(names[0].clone(), local_address(BASE_PORT).into())]
                 };
                 let port = BASE_PORT + u16::try_from(i).unwrap();
-                let mut config = Config::test(
-                    key.clone(),
+                let handshake = Sake::new(
+                    names[i].clone(),
+                    Duration::from_secs(5),
+                    Duration::from_secs(10),
+                )
+                .with(key.clone(), sake::X25519, sake::Version::V1);
+                let mut config = Config::local(
+                    Cups::<_, ChaCha20Poly1305>::new(handshake, cups::Version::V1),
+                    b"test_namespace",
+                    local_address(port),
                     local_address(port),
                     bootstrappers,
+                    NZUsize!(32),
                     MAX_MESSAGE_SIZE,
+                    NZUsize!(1_000),
                 );
-                config.handshake.handshake.name = names[i].clone();
+                tune(&mut config);
                 let (network, mut oracle) = Network::new(context.child("network"), config);
                 oracle.track_suites(0, suites.clone());
                 receivers.push(broadcast(&context, network, Arc::default()));
@@ -3291,10 +3295,7 @@ mod tests {
 
     type Secp256r1 = standard::PrivateKey;
 
-    /// Suite of a peer on [sake::Multi] over CUPS.
-    type MultiSuite = cups::Suite<sake::multi::Suite>;
-
-    /// Peers on [sake::Multi] with an Ed25519 and a secp256r1 configuration, named by their
+    /// Peers on [Sake] with an Ed25519 and a secp256r1 configuration, named by their
     /// Ed25519 keys. Peer `i` listens on `base_port + i`, and every peer but the first
     /// bootstraps from the first.
     struct MultiPeers {
@@ -3326,31 +3327,22 @@ mod tests {
         }
 
         /// Returns a set that registers every peer as named by its Ed25519 key.
-        fn ed25519_set(&self) -> Map<ed25519::PublicKey, MultiSuite> {
+        fn ed25519_set(&self) -> Map<ed25519::PublicKey, SakeCupsSuite> {
             Map::from_iter_dedup(self.names().into_iter().map(|name| {
-                let handshake =
-                    sake::multi::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
                 (
                     name,
-                    cups::Suite {
-                        handshake,
-                        version: None,
-                    },
+                    SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519),
                 )
             }))
         }
 
         /// Returns a set that registers every name as a label for the peer's secp256r1 key.
-        fn secp256r1_set(&self) -> Map<ed25519::PublicKey, MultiSuite> {
+        fn secp256r1_set(&self) -> Map<ed25519::PublicKey, SakeCupsSuite> {
             Map::from_iter_dedup(self.names().into_iter().zip(&self.secp256r1).map(
                 |(name, key)| {
-                    let handshake = sake::multi::Suite::labeled(key.public_key(), sake::X25519, 1);
                     (
                         name,
-                        cups::Suite {
-                            handshake,
-                            version: None,
-                        },
+                        SakeCupsSuite::labeled(key.public_key(), sake::X25519, 1),
                     )
                 },
             ))
@@ -3358,8 +3350,8 @@ mod tests {
 
         /// Returns the handshake of peer `i` with its Ed25519 configuration, and its secp256r1
         /// configuration if `secp256r1` is set.
-        fn handshake(&self, i: usize, secp256r1: bool) -> sake::Multi<ed25519::PublicKey> {
-            let handshake = sake::Multi::new(
+        fn handshake(&self, i: usize, secp256r1: bool) -> Sake<ed25519::PublicKey> {
+            let handshake = Sake::new(
                 self.ed25519[i].public_key(),
                 Duration::from_secs(5),
                 Duration::from_secs(10),
@@ -3380,7 +3372,7 @@ mod tests {
             tracked: NonZeroUsize,
             stage: Arc<AtomicU8>,
         ) -> (
-            Oracle<ed25519::PublicKey, MultiSuite>,
+            Oracle<ed25519::PublicKey>,
             channels::Receiver<ed25519::PublicKey>,
         ) {
             self.start_with(
@@ -3399,12 +3391,12 @@ mod tests {
             &self,
             context: &deterministic::Context,
             i: usize,
-            handshake: sake::Multi<ed25519::PublicKey>,
+            handshake: Sake<ed25519::PublicKey>,
             dialable: SocketAddr,
             tracked: NonZeroUsize,
             stage: Arc<AtomicU8>,
         ) -> (
-            Oracle<ed25519::PublicKey, MultiSuite>,
+            Oracle<ed25519::PublicKey>,
             channels::Receiver<ed25519::PublicKey>,
         ) {
             let names = self.names();
@@ -3560,16 +3552,16 @@ mod tests {
         });
     }
 
-    /// Checks that a record a [sake::Multi] signs under an Ed25519 configuration is the record a
-    /// stock [Sake] with that signer signs, byte for byte, and that each reads and verifies the
-    /// other's.
+    /// Checks that a record a multi-configuration [Sake] signs under an Ed25519 configuration is
+    /// the record a single-configuration [Sake] with that signer signs, byte for byte, and that
+    /// each reads and verifies the other's (including raw [ed25519::Signature] decoding).
     #[test]
     fn test_sake_and_multi_records_match() {
         let signer = ed25519::PrivateKey::from_seed(0);
         let name = signer.public_key();
         let stock = Config::test(signer.clone(), local_address(0), Vec::new(), 0).handshake;
         let multi = Cups::<_, ChaCha20Poly1305>::new(
-            sake::Multi::new(
+            Sake::new(
                 name.clone(),
                 Duration::from_secs(5),
                 Duration::from_secs(10),
@@ -3578,11 +3570,7 @@ mod tests {
             .with(Secp256r1::from_seed(0), sake::X25519, sake::Version::V1),
             cups::Version::V1,
         );
-        let stock_suite = SakeCupsSuite::keyed();
-        let multi_suite = cups::Suite {
-            handshake: sake::multi::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None),
-            version: None,
-        };
+        let suite = SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519);
         let stock_record = types::Myself {
             public_key: name.clone(),
             ingress: local_address(3000).into(),
@@ -3590,7 +3578,7 @@ mod tests {
             namespace: GOSSIP_NAMESPACE.to_vec(),
             keys: Arc::new(stock.clone()),
         }
-        .sign(&stock_suite)
+        .sign(&suite)
         .unwrap();
         let multi_record = types::Myself {
             public_key: name,
@@ -3599,20 +3587,23 @@ mod tests {
             namespace: GOSSIP_NAMESPACE.to_vec(),
             keys: Arc::new(multi.clone()),
         }
-        .sign(&multi_suite)
+        .sign(&suite)
         .unwrap();
         assert_eq!(stock_record.encode(), multi_record.encode());
 
-        // Each reads and verifies the record of the other.
-        let width = multi.signature_cfg(&multi_suite).unwrap();
+        // Each reads and verifies the record of the other, and the wire bytes match a typed
+        // Ed25519 record.
+        let width = multi.signature_cfg(&suite).unwrap();
         let read_by_multi =
-            types::Info::<_, sake::multi::Signature>::decode_cfg(stock_record.encode(), &width)
-                .unwrap();
-        assert!(read_by_multi.verify(&multi, &multi_suite, GOSSIP_NAMESPACE));
+            types::Info::<_, sake::Signature>::decode_cfg(stock_record.encode(), &width).unwrap();
+        assert!(read_by_multi.verify(&multi, &suite, GOSSIP_NAMESPACE));
         let read_by_stock =
+            types::Info::<_, sake::Signature>::decode_cfg(multi_record.encode(), &width).unwrap();
+        assert!(read_by_stock.verify(&stock, &suite, GOSSIP_NAMESPACE));
+        let raw =
             types::Info::<ed25519::PublicKey, ed25519::Signature>::decode(multi_record.encode())
                 .unwrap();
-        assert!(read_by_stock.verify(&stock, &stock_suite, GOSSIP_NAMESPACE));
+        assert_eq!(raw.encode(), stock_record.encode());
     }
 
     /// Checks that stock [SakeCups] peers and [sake::Multi] peers on keyed Ed25519 suites read
@@ -3715,7 +3706,7 @@ mod tests {
     }
 
     /// Checks that peers named by a plain non-key [Array] type discover each other through a
-    /// bootstrapper and exchange messages over [sake::Multi].
+    /// bootstrapper and exchange messages over [Sake].
     #[test_traced]
     fn test_opaque_name_discovery() {
         const PEERS: u16 = 3;
@@ -3734,10 +3725,7 @@ mod tests {
             let suites = Map::from_iter_dedup(names.iter().zip(&keys).map(|(name, key)| {
                 (
                     name.clone(),
-                    cups::Suite {
-                        handshake: sake::multi::Suite::labeled(key.public_key(), sake::X25519, 0),
-                        version: None,
-                    },
+                    SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0),
                 )
             }));
 
@@ -3751,7 +3739,7 @@ mod tests {
                     vec![(names[0].clone(), local_address(BASE_PORT).into())]
                 };
                 let port = BASE_PORT + u16::try_from(i).unwrap();
-                let handshake = sake::Multi::new(
+                let handshake = Sake::new(
                     names[i].clone(),
                     Duration::from_secs(5),
                     Duration::from_secs(10),

@@ -189,22 +189,24 @@ mod tests {
         channels::Channels, data::EncodedData, discovery::types, relay::Relay, router::Messenger,
     };
     use commonware_actor::{Feedback, Unreliable, mailbox};
+    use commonware_codec::{Decode, Encode, FixedSize};
     use commonware_cryptography::{
         ChaCha20Poly1305, Signer as _,
-        ed25519::{PrivateKey, PublicKey, Signature},
+        ed25519::{PrivateKey, PublicKey, Signature as Ed25519Signature},
     };
     use commonware_macros::select;
     use commonware_runtime::{Runner as _, Supervisor as _, deterministic, mocks};
     use commonware_stream::{
         SakeCups, SakeCupsSuite, Upgrader,
         cups::{self, Cups},
-        sake::{self, Sake},
+        sake::{self, Sake, Signature},
         utils::Timeout,
     };
     use commonware_utils::{NZUsize, SystemTimeExt, channel::oneshot, non_empty_vec, ordered::Map};
     use rstest::rstest;
     use std::{
         net::{IpAddr, Ipv4Addr, SocketAddr},
+        sync::Arc,
         time::Duration,
     };
 
@@ -220,6 +222,14 @@ mod tests {
     type Sender = <TestUpgrader as Upgrader>::Sender<mocks::Stream, mocks::Sink>;
     type Receiver = <TestUpgrader as Upgrader>::Receiver<mocks::Stream, mocks::Sink>;
     type Connection = (Sender, Receiver);
+
+    fn sign(signer: &PrivateKey, namespace: &[u8], message: &[u8]) -> Signature {
+        Signature::decode_cfg(
+            signer.sign(namespace, message).encode(),
+            &Ed25519Signature::SIZE,
+        )
+        .unwrap()
+    }
 
     fn upgrader(signer: PrivateKey) -> TestUpgrader {
         Cups::<_, ChaCha20Poly1305>::new(
@@ -354,26 +364,24 @@ mod tests {
             let peer_signer = PrivateKey::from_seed(1);
             let signer = PrivateKey::from_seed(2);
             let peer = peer_signer.public_key();
-<<<<<<< HEAD
-            let local = signer.public_key();
-            let ((_, mut peer_receiver), spawner_connection) =
-                connections(&context, peer_signer, signer, SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)).await;
-=======
             let ((_, mut peer_receiver), spawner_connection) = connections(
                 &context,
                 peer_signer,
                 signer.clone(),
-                SakeCupsSuite::keyed(),
+                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
             )
             .await;
->>>>>>> 5e2ce09d9 ([stream, p2p] discovery: sign address records with the key a suite gives)
             let (mut spawner, mut tracker_receiver, _router_receiver, releaser, _handle) =
                 setup(context.child("setup"), signer);
             let reservation =
                 tracker::Reservation::new(Metadata::Listener(peer.clone()), 0, releaser);
 
             assert_eq!(
-                spawner.spawn(spawner_connection, reservation, SakeCupsSuite::keyed()),
+                spawner.spawn(
+                    spawner_connection,
+                    reservation,
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)
+                ),
                 Unreliable::new(Feedback::Ok)
             );
 
@@ -421,7 +429,11 @@ mod tests {
                 tracker::Reservation::new(Metadata::Listener(peer.clone()), 0, releaser);
 
             assert_eq!(
-                spawner.spawn(spawner_connection, reservation, SakeCupsSuite::keyed()),
+                spawner.spawn(
+                    spawner_connection,
+                    reservation,
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)
+                ),
                 Unreliable::new(Feedback::Ok)
             );
 
@@ -442,7 +454,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch_millis(),
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
             assert!(responder.send(greeting).is_ok());
 
@@ -490,7 +502,11 @@ mod tests {
             let reservation =
                 tracker::Reservation::new(Metadata::Listener(peer.clone()), 0, releaser);
             assert_eq!(
-                spawner.spawn(spawner_connection, reservation, SakeCupsSuite::keyed()),
+                spawner.spawn(
+                    spawner_connection,
+                    reservation,
+                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)
+                ),
                 Unreliable::new(Feedback::Ok)
             );
 
@@ -509,7 +525,7 @@ mod tests {
                 IP_NAMESPACE,
                 SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
                 context.current().epoch_millis(),
-                |namespace, message| signer.sign(namespace, message),
+                |namespace, message| sign(&signer, namespace, message),
             );
             assert!(responder.send(greeting).is_ok());
             let Some(router::Message::Ready {
@@ -581,12 +597,13 @@ mod tests {
             let (actor, tracker, oracle) = tracker::Actor::new(
                 context.child("tracker"),
                 tracker::Config {
-                    myself: types::Myself::keyed(
-                        local.clone(),
-                        IP_NAMESPACE,
-                        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
-                        context.current().epoch_millis(),
-                    ),
+                    myself: types::Myself {
+                        public_key: local.public_key(),
+                        ingress: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+                        timestamp: context.current().epoch_millis(),
+                        namespace: IP_NAMESPACE.to_vec(),
+                        keys: Arc::new(upgrader(local.clone())),
+                    },
                     bootstrappers: Vec::new(),
                     allow_private_ips: true,
                     allow_dns: true,
@@ -705,9 +722,10 @@ mod tests {
     /// Returns a suite that names the peer by its key, distinct for each `suite`.
     fn keyed(suite: u8) -> Suite {
         cups::Suite {
-            handshake: sake::Suite::Keyed {
-                version: Some(sake::Version::V2(suite)),
-            },
+            handshake: sake::Suite::keyed::<PublicKey, _>(
+                sake::X25519,
+                Some(sake::Version::V2(suite)),
+            ),
             version: None,
         }
     }
