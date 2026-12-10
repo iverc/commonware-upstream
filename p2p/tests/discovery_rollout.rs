@@ -224,8 +224,8 @@ where
         self.recorded.inner.default_suite(name)
     }
 
-    fn keyed(&self, name: &U::Name, suite: &U::Suite) -> bool {
-        self.recorded.inner.keyed(name, suite)
+    fn is_named(&self, name: &U::Name, suite: &U::Suite) -> bool {
+        self.recorded.inner.is_named(name, suite)
     }
 
     fn named_signature_cfg(&self) -> Option<<U::Signature as Read>::Cfg> {
