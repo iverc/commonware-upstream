@@ -1,67 +1,81 @@
-use crate::authenticated::discovery::types;
+use crate::authenticated::{connection::Kill, discovery::types};
 use commonware_actor::mailbox::{self, UnreliablePolicy};
-use commonware_cryptography::PublicKey;
 use commonware_runtime::Metrics;
-use std::{collections::VecDeque, fmt, num::NonZeroUsize};
+use commonware_utils::{Array, channel::oneshot};
+use std::{collections::VecDeque, fmt, num::NonZeroUsize, sync::Arc};
 
 /// Messages that can be sent to the peer [super::Actor].
+///
+/// `S` is the suite a peer set registers for a peer, and `G` the signature of an address record.
 #[derive(Clone, Debug)]
-pub enum Message<C: PublicKey> {
-    /// Send a bit vector to the peer.
-    BitVec(types::BitVec),
+pub enum Message<N: Array, S, G> {
+    /// Send a bit vector to the peer, with the primary peers of every tracked peer set and the
+    /// suite each set registers for them. A [types::PeersAt] the connection receives from then on
+    /// is read against the set it names among them.
+    BitVec(types::BitVec, Arc<types::Sets<N, S>>),
 
-    /// Send a list of [types::Info] to the peer.
-    Peers(Vec<types::Info<C>>),
+    /// Send a list of [types::Info] to the peer, each signed by the key its name is.
+    Peers(Vec<types::Info<N, G>>),
 
-    /// Kill the peer actor.
-    Kill,
+    /// Send a list of [types::Info] for one peer set to the peer.
+    PeersAt(types::PeersAt<N, G>),
 }
 
-impl<C: PublicKey> UnreliablePolicy for Message<C> {
+impl<N: Array, S, G> UnreliablePolicy for Message<N, S, G> {
     type Overflow = VecDeque<Self>;
 
-    fn handle(overflow: &mut Self::Overflow, message: Self) -> bool {
-        if matches!(message, Self::Kill) {
-            overflow.clear();
-            overflow.push_back(message);
-            true
-        } else {
-            false
+    fn handle(_overflow: &mut Self::Overflow, _message: Self) -> bool {
+        false
+    }
+}
+
+pub struct Mailbox<N: Array, S, G> {
+    sender: mailbox::UnreliableSender<Message<N, S, G>>,
+    kill: Kill,
+}
+
+impl<N: Array, S: Send + Sync + 'static, G: Send + 'static> Mailbox<N, S, G> {
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn new(
+        metrics: impl Metrics,
+        size: NonZeroUsize,
+    ) -> (
+        Self,
+        mailbox::UnreliableReceiver<Message<N, S, G>>,
+        oneshot::Receiver<()>,
+    ) {
+        let (sender, receiver) = mailbox::new_unreliable(metrics, size);
+        let (kill, killed) = Kill::new();
+        (Self { sender, kill }, receiver, killed)
+    }
+
+    pub fn bit_vec(&self, bit_vec: types::BitVec, sets: Arc<types::Sets<N, S>>) {
+        let _ = self.sender.enqueue(Message::BitVec(bit_vec, sets));
+    }
+
+    pub fn peers(&self, peers: Vec<types::Info<N, G>>) {
+        let _ = self.sender.enqueue(Message::Peers(peers));
+    }
+
+    pub fn peers_at(&self, peers: types::PeersAt<N, G>) {
+        let _ = self.sender.enqueue(Message::PeersAt(peers));
+    }
+
+    pub fn kill(&self) {
+        self.kill.trigger();
+    }
+}
+
+impl<N: Array, S, G> Clone for Mailbox<N, S, G> {
+    fn clone(&self) -> Self {
+        Self {
+            sender: self.sender.clone(),
+            kill: self.kill.clone(),
         }
     }
 }
 
-pub struct Mailbox<C: PublicKey>(mailbox::UnreliableSender<Message<C>>);
-
-impl<C: PublicKey> Mailbox<C> {
-    pub fn new(
-        metrics: impl Metrics,
-        size: NonZeroUsize,
-    ) -> (Self, mailbox::UnreliableReceiver<Message<C>>) {
-        let (sender, receiver) = mailbox::new_unreliable(metrics, size);
-        (Self(sender), receiver)
-    }
-
-    pub fn bit_vec(&self, bit_vec: types::BitVec) {
-        let _ = self.0.enqueue(Message::BitVec(bit_vec));
-    }
-
-    pub fn peers(&self, peers: Vec<types::Info<C>>) {
-        let _ = self.0.enqueue(Message::Peers(peers));
-    }
-
-    pub fn kill(&self) {
-        let _ = self.0.enqueue(Message::Kill);
-    }
-}
-
-impl<C: PublicKey> Clone for Mailbox<C> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl<C: PublicKey> fmt::Debug for Mailbox<C> {
+impl<N: Array, S, G> fmt::Debug for Mailbox<N, S, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Mailbox").finish()
     }
@@ -74,15 +88,18 @@ mod tests {
     use commonware_utils::NZUsize;
 
     #[test]
-    fn kill_retained_on_overflow() {
-        let (mailbox, mut receiver) =
-            Mailbox::<ed25519::PublicKey>::new(crate::utils::mocks::Metrics, NZUsize!(1));
+    fn kill_bypasses_full_gossip_mailbox() {
+        let (mailbox, mut receiver, mut killed) =
+            Mailbox::<ed25519::PublicKey, (), ed25519::Signature>::new(
+                crate::utils::mocks::Metrics,
+                NZUsize!(1),
+            );
         mailbox.peers(Vec::new());
         mailbox.peers(Vec::new());
         mailbox.kill();
 
+        assert_eq!(killed.try_recv(), Ok(()));
         assert!(matches!(receiver.try_recv(), Ok(Message::Peers(_))));
-        assert!(matches!(receiver.try_recv(), Ok(Message::Kill)));
         assert!(receiver.try_recv().is_err());
     }
 }

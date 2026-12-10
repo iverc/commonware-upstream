@@ -2438,6 +2438,8 @@ dependencies = [
  "commonware-codec",
  "commonware-conformance",
  "commonware-cryptography",
+ "commonware-cryptography-ml-dsa",
+ "commonware-cryptography-ml-kem",
  "commonware-macros",
  "commonware-math",
  "commonware-parallel",
@@ -2692,6 +2694,7 @@ dependencies = [
  "commonware-codec",
  "commonware-conformance",
  "commonware-cryptography",
+ "commonware-cryptography-ml-dsa",
  "commonware-cryptography-ml-kem",
  "commonware-formatting",
  "commonware-macros",
@@ -2717,6 +2720,34 @@ dependencies = [
  "commonware-utils",
  "futures",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "commonware-upgrade"
+version = "2026.11.0"
+dependencies = [
+ "clap",
+ "commonware-actor",
+ "commonware-broadcast",
+ "commonware-codec",
+ "commonware-consensus",
+ "commonware-cryptography",
+ "commonware-cryptography-fn-dsa",
+ "commonware-cryptography-ml-dsa",
+ "commonware-cryptography-ml-kem",
+ "commonware-macros",
+ "commonware-math",
+ "commonware-p2p",
+ "commonware-parallel",
+ "commonware-runtime",
+ "commonware-storage",
+ "commonware-stream",
+ "commonware-utils",
+ "futures",
+ "rand 0.10.2",
+ "rand_core 0.10.1",
+ "rstest",
+ "tracing",
 ]
 
 [[package]]

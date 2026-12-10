@@ -1,7 +1,7 @@
 //! Tracker
 
-use crate::authenticated::discovery::{config::Bootstrapper, types::Info};
-use commonware_cryptography::PublicKey;
+use crate::{Ingress, authenticated::discovery::types::Myself};
+use commonware_utils::Array;
 use std::{num::NonZeroUsize, time::Duration};
 
 mod actor;
@@ -21,9 +21,11 @@ pub use metadata::Metadata;
 pub use reservation::Reservation;
 
 #[derive(Clone, Debug)]
-pub struct Config<C: PublicKey> {
-    pub myself: Info<C>,
-    pub bootstrappers: Vec<Bootstrapper<C>>,
+pub struct Config<N: Array, S, G> {
+    pub myself: Myself<N, S, G>,
+    /// Each bootstrapper with its configured address and the suite that follows from its name,
+    /// if one does.
+    pub bootstrappers: Vec<(N, Ingress, Option<S>)>,
     pub allow_private_ips: bool,
     pub allow_dns: bool,
     pub mailbox_size: NonZeroUsize,

@@ -372,12 +372,6 @@ pub trait Verifier: Clone + Debug + Send + Sync + 'static {
 
     /// Encoding configuration for bounded-size certificate decoding used in network payloads.
     fn certificate_codec_config(&self) -> <Self::Certificate as Read>::Cfg;
-
-    /// Encoding configuration that allows unbounded certificate decoding.
-    ///
-    /// Only use this when decoding data from trusted local storage, it must not be exposed to
-    /// adversarial inputs or network payloads.
-    fn certificate_codec_config_unbounded() -> <Self::Certificate as Read>::Cfg;
 }
 
 /// Cryptographic surface for multi-party certificate schemes.
@@ -640,6 +634,15 @@ impl<S: Scheme> Scoped<S> {
     pub fn into_scheme(self) -> Option<Arc<S>> {
         self.can_sign.then_some(self.scheme)
     }
+
+    /// Wraps the scheme in another one, keeping whether it may sign.
+    #[commonware_macros::stability(ALPHA)]
+    pub fn map<T: Scheme>(self, f: impl FnOnce(Arc<S>) -> T) -> Scoped<T> {
+        Scoped {
+            scheme: Arc::new(f(self.scheme)),
+            can_sign: self.can_sign,
+        }
+    }
 }
 
 impl<S: Scheme> Verifier for Scoped<S> {
@@ -688,10 +691,6 @@ impl<S: Scheme> Verifier for Scoped<S> {
     fn certificate_codec_config(&self) -> <Self::Certificate as Read>::Cfg {
         self.scheme.certificate_codec_config()
     }
-
-    fn certificate_codec_config_unbounded() -> <Self::Certificate as Read>::Cfg {
-        S::certificate_codec_config_unbounded()
-    }
 }
 
 /// Supplies the signing scheme for a given scope.
@@ -720,6 +719,14 @@ pub trait Provider: Clone + Send + Sync + 'static {
     fn scheme(&self, scope: Self::Scope) -> Option<Arc<Self::Scheme>> {
         self.scoped(scope).and_then(Scoped::into_scheme)
     }
+
+    /// Encoding configuration to decode certificates of every scope from trusted local storage.
+    ///
+    /// Only use this when decoding data from trusted local storage, it must not be exposed to
+    /// adversarial inputs or network payloads.
+    fn certificate_codec_config_unbounded(
+        &self,
+    ) -> <<Self::Scheme as Verifier>::Certificate as Read>::Cfg;
 }
 
 /// Bitmap wrapper that tracks which participants signed a certificate.
@@ -831,7 +838,7 @@ impl Read for Signers {
     fn read_cfg(reader: &mut impl Buf, max_participants: &usize) -> Result<Self, CodecError> {
         let bitmap = BitMap::read_cfg(reader, &(..=*max_participants as u64).into())?;
         // The participant count is treated as an upper bound for decoding flexibility, e.g. one
-        // might use `Scheme::certificate_codec_config_unbounded` for decoding certificates from
+        // might use `Provider::certificate_codec_config_unbounded` for decoding certificates from
         // local storage.
         //
         // Exact length validation **must** be enforced at verification time by the signing schemes
@@ -878,6 +885,17 @@ impl<S: Scheme, Sc: Clone + Send + Sync + 'static> crate::certificate::Provider
 
     fn scoped(&self, _: Sc) -> Option<Scoped<S>> {
         Some(Scoped::scheme(self.scheme.clone()))
+    }
+
+    /// Returns the constant scheme's own codec configuration, bounded to its fixed participant set
+    /// and era.
+    ///
+    /// Deployments whose committee size or scheme changes across scopes over reused storage must
+    /// use a scope-aware [`Provider`] instead.
+    fn certificate_codec_config_unbounded(
+        &self,
+    ) -> <<Self::Scheme as Verifier>::Certificate as Read>::Cfg {
+        self.scheme.certificate_codec_config()
     }
 }
 
@@ -1267,7 +1285,6 @@ mod tests {
                 <Ed25519Scheme as Verifier>::max_certificate_size(participants),
             );
         }
-        let _ = <Scoped<Ed25519Scheme> as Verifier>::certificate_codec_config_unbounded();
 
         // A verify-only scope never yields its scheme; a full scope always does.
         assert!(as_verifier.into_scheme().is_none());
@@ -1696,10 +1713,6 @@ mod tests {
 
         fn certificate_codec_config(&self) -> <Self::Certificate as Read>::Cfg {
             self.inner.certificate_codec_config()
-        }
-
-        fn certificate_codec_config_unbounded() -> <Self::Certificate as Read>::Cfg {
-            S::certificate_codec_config_unbounded()
         }
     }
 

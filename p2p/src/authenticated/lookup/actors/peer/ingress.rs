@@ -1,29 +1,18 @@
-use commonware_utils::channel::ring;
-use std::{fmt, num::NonZeroUsize};
+use crate::authenticated::connection::Kill;
+use commonware_utils::channel::oneshot;
+use std::fmt;
 
-/// Messages that can be sent to the peer [super::Actor].
-#[derive(Clone, Debug)]
-pub enum Message {
-    /// Kill the peer actor.
-    Kill,
-}
-
-pub struct Mailbox(ring::Sender<Message>);
+#[derive(Clone)]
+pub struct Mailbox(Kill);
 
 impl Mailbox {
-    pub fn new(size: NonZeroUsize) -> (Self, ring::Receiver<Message>) {
-        let (sender, receiver) = ring::channel(size);
-        (Self(sender), receiver)
+    pub(crate) fn new() -> (Self, oneshot::Receiver<()>) {
+        let (kill, killed) = Kill::new();
+        (Self(kill), killed)
     }
 
     pub fn kill(&self) {
-        let _ = self.0.send_lossy(Message::Kill);
-    }
-}
-
-impl Clone for Mailbox {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
+        self.0.trigger();
     }
 }
 
@@ -36,19 +25,13 @@ impl fmt::Debug for Mailbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonware_utils::NZUsize;
-    use futures::{FutureExt, StreamExt};
 
     #[test]
-    fn kill_retained_on_overflow() {
-        let (mailbox, mut receiver) = Mailbox::new(NZUsize!(1));
+    fn kill_is_idempotent() {
+        let (mailbox, mut killed) = Mailbox::new();
         mailbox.kill();
         mailbox.kill();
 
-        assert!(matches!(
-            receiver.next().now_or_never(),
-            Some(Some(Message::Kill))
-        ));
-        assert!(receiver.next().now_or_never().is_none());
+        assert_eq!(killed.try_recv(), Ok(()));
     }
 }
