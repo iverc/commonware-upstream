@@ -238,7 +238,7 @@ mod tests {
                         STREAM_NAMESPACE,
                         MAX_MESSAGE_SIZE,
                         |_| async move {
-                            Some(non_empty_vec![SakeCupsSuite::keyed::<PublicKey, _>(
+                            Some(non_empty_vec![SakeCupsSuite::named::<PublicKey, _>(
                                 sake::X25519
                             )])
                         },
@@ -259,7 +259,7 @@ mod tests {
                 STREAM_NAMESPACE,
                 MAX_MESSAGE_SIZE,
                 local,
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                 peer_stream,
                 peer_sink,
             )

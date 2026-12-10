@@ -31,14 +31,14 @@ commonware_macros::stability_scope!(BETA {
     impl SakeCupsSuite {
         /// Returns the suite of a peer named by its key of type `P` that runs the KEM `K`. It
         /// names no versions.
-        pub fn keyed<P: PublicKey, K: Kem>(kem: K) -> Self {
-            Self::new(sake::Suite::keyed::<P, K>(kem, None))
+        pub fn named<P: PublicKey, K: Kem>(kem: K) -> Self {
+            Self::new(sake::Suite::named::<P, K>(kem, None))
         }
 
-        /// Returns the suite of a peer whose name is a label for `key` and that runs the KEM `K`
-        /// at SAKE V2 with `scheme`. It names no CUPS version.
-        pub fn labeled<P: PublicKey, K: Kem>(key: P, kem: K, scheme: u8) -> Self {
-            Self::new(sake::Suite::labeled(key, kem, scheme))
+        /// Returns the suite of a peer authenticated under `key` that runs the KEM `K` at SAKE V2
+        /// with `scheme`. It names no CUPS version.
+        pub fn keyed<P: PublicKey, K: Kem>(key: P, kem: K, scheme: u8) -> Self {
+            Self::new(sake::Suite::keyed(key, kem, scheme))
         }
     }
 

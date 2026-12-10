@@ -64,14 +64,14 @@ fn multi(name: Name, peer: u64, kinds: &[TestKind]) -> Sake<Name> {
 
 /// Returns the suite of a peer named by its Ed25519 key at `version`.
 fn keyed(version: Option<Version>) -> Suite {
-    Suite::keyed::<ed25519::PublicKey, _>(X25519, version)
+    Suite::named::<ed25519::PublicKey, _>(X25519, version)
 }
 
 /// Returns the suite of a peer whose name is a label for the `kind` key of `peer`.
 fn labeled(peer: u64, kind: TestKind) -> Suite {
     match kind {
-        TestKind::Ed25519 => Suite::labeled(key(peer), X25519, 0),
-        TestKind::Secp256r1 => Suite::labeled(
+        TestKind::Ed25519 => Suite::keyed(key(peer), X25519, 0),
+        TestKind::Secp256r1 => Suite::keyed(
             secp256r1::PrivateKey::from_seed(peer).public_key(),
             X25519,
             0,
@@ -114,7 +114,7 @@ fn test_keyed_peers_connect_at_each_version(
     #[values(true, false)] multi_dials: bool,
 ) {
     let kinds = [TestKind::Secp256r1, TestKind::Ed25519];
-    let registered = Suite::keyed::<ed25519::PublicKey, _>(X25519, version);
+    let registered = Suite::named::<ed25519::PublicKey, _>(X25519, version);
     if multi_dials {
         let outcome = handshake(
             multi(key(0), 0, &kinds),
@@ -243,11 +243,11 @@ fn test_listener_tells_v2_from_v1(
 #[test]
 fn test_listener_runs_the_claimed_scheme() {
     let kinds = [TestKind::Ed25519];
-    let scheme = |scheme| Suite::labeled(key(0), X25519, scheme);
+    let scheme = |scheme| Suite::keyed(key(0), X25519, scheme);
     let outcome = handshake(
         multi(label(0), 0, &kinds),
         label(1),
-        Suite::labeled(key(1), X25519, 7),
+        Suite::keyed(key(1), X25519, 7),
         multi(label(1), 1, &kinds),
         vec![scheme(3), scheme(7)],
     );
@@ -262,9 +262,9 @@ fn test_listener_refuses_an_unaccepted_scheme() {
     let ((dialed, listened), read) = counted(
         multi(label(0), 0, &kinds),
         label(1),
-        Suite::labeled(key(1), X25519, 7),
+        Suite::keyed(key(1), X25519, 7),
         multi(label(1), 1, &kinds),
-        vec![Suite::labeled(key(0), X25519, 3)],
+        vec![Suite::keyed(key(0), X25519, 3)],
     );
     assert!(dialed.is_err());
     assert!(matches!(listened, Err(Error::UnacceptedScheme(Some(7)))));
@@ -280,7 +280,7 @@ fn test_listener_refuses_an_unaccepted_scheme() {
 fn test_scheme_selects_the_record_version() {
     let kinds = [TestKind::Ed25519, TestKind::Secp256r1];
     let suite = |peer, scheme, record| cups::Suite {
-        handshake: Suite::labeled(
+        handshake: Suite::keyed(
             secp256r1::PrivateKey::from_seed(peer).public_key(),
             X25519,
             scheme,
@@ -311,11 +311,11 @@ fn test_scheme_selects_the_record_version() {
 #[test]
 fn test_a_relay_cannot_change_the_scheme() {
     let kinds = [TestKind::Ed25519];
-    let scheme = |scheme| Suite::labeled(key(0), X25519, scheme);
+    let scheme = |scheme| Suite::keyed(key(0), X25519, scheme);
     let outcome = relayed(
         multi(label(0), 0, &kinds),
         label(1),
-        Suite::labeled(key(1), X25519, 7),
+        Suite::keyed(key(1), X25519, 7),
         multi(label(1), 1, &kinds),
         vec![scheme(3), scheme(7)],
         |prelude| {
@@ -332,7 +332,7 @@ fn test_a_relay_cannot_change_the_scheme() {
 #[test]
 fn test_claim_separates_v2_from_v0_and_v1() {
     let kinds = [TestKind::Ed25519, TestKind::Secp256r1];
-    let labeled_secp = Suite::labeled(secp256r1::PrivateKey::from_seed(0).public_key(), X25519, 1);
+    let labeled_secp = Suite::keyed(secp256r1::PrivateKey::from_seed(0).public_key(), X25519, 1);
 
     // V0 and V1 dialers each connect under the keyed suite of their version.
     for version in [Version::V0, Version::V1] {
@@ -369,7 +369,7 @@ fn test_claim_separates_v2_from_v0_and_v1() {
         key(1),
         keyed(Some(Version::V1)),
         multi(key(1), 1, &kinds),
-        vec![Suite::labeled(key(0), X25519, 1)],
+        vec![Suite::keyed(key(0), X25519, 1)],
     );
     assert!(dialed.is_err());
     assert!(matches!(listened, Err(Error::UnacceptedScheme(None))));
@@ -450,11 +450,11 @@ fn test_verification_error_outranks_a_resolution_error() {
     let outcome = handshake(
         multi(label(0), 0, &kinds),
         label(1),
-        Suite::labeled(key(1), X25519, 7),
+        Suite::keyed(key(1), X25519, 7),
         multi(label(1), 1, &kinds),
         vec![
-            Suite::labeled(key(2), X25519, 7),
-            Suite::keyed::<secp256r1::PublicKey, _>(X25519, None),
+            Suite::keyed(key(2), X25519, 7),
+            Suite::named::<secp256r1::PublicKey, _>(X25519, None),
         ],
     );
     assert_rejected(outcome);
@@ -486,8 +486,8 @@ impl Mode for Counting {
         self.inner.key_type()
     }
 
-    fn keyed_suite(&self) -> Suite {
-        self.inner.keyed_suite()
+    fn named_suite(&self) -> Suite {
+        self.inner.named_suite()
     }
 
     fn syn_size(&self) -> usize {
@@ -568,13 +568,13 @@ fn test_listener_checks_only_the_claimed_scheme() {
     let ed25519_checks = counting::<ed25519::PublicKey, X25519>(&mut listener);
     let secp256r1_checks = counting::<secp256r1::PublicKey, X25519>(&mut listener);
     let accepted = vec![
-        Suite::labeled(key(0), X25519, 3),
-        Suite::labeled(secp(0), X25519, 7),
+        Suite::keyed(key(0), X25519, 3),
+        Suite::keyed(secp(0), X25519, 7),
     ];
     let outcome = handshake(
         multi(label(0), 0, &kinds),
         label(1),
-        Suite::labeled(secp(1), X25519, 7),
+        Suite::keyed(secp(1), X25519, 7),
         listener,
         accepted.clone(),
     );
@@ -669,7 +669,7 @@ fn test_labeled_peers_connect_with_sake() {
     let suites = |peer| {
         (
             labeled(peer, TestKind::Ed25519),
-            Suite::labeled(key(peer), X25519, 0),
+            Suite::keyed(key(peer), X25519, 0),
         )
     };
 
@@ -753,12 +753,12 @@ fn relay(stacked: bool, relay: Relay) -> Outcome<(), Name> {
         );
     }
     let (toward, from) = if squatted {
-        let keyed = Suite::keyed::<ed25519::PublicKey, _>(X25519, Some(Version::V1));
+        let keyed = Suite::named::<ed25519::PublicKey, _>(X25519, Some(Version::V1));
         (keyed.clone(), keyed)
     } else {
         (
-            Suite::labeled(key(1), X25519, 0),
-            Suite::labeled(key(0), X25519, 0),
+            Suite::keyed(key(1), X25519, 0),
+            Suite::keyed(key(0), X25519, 0),
         )
     };
     let (dialing, listening) = relayed(
@@ -803,7 +803,7 @@ fn test_a_peer_is_keyed_per_configuration() {
     type Wide = secp256r1::PublicKey;
     let name = |key: recoverable::PublicKey| Wide::decode(Copying(&key.encode())).unwrap();
     let signer = recoverable::PrivateKey::from_seed;
-    let suite = Suite::keyed::<recoverable::PublicKey, _>(X25519, Some(Version::V1));
+    let suite = Suite::named::<recoverable::PublicKey, _>(X25519, Some(Version::V1));
     let dialer = || {
         Sake::new(
             name(signer(0).public_key()),
@@ -840,17 +840,17 @@ fn test_a_peer_is_keyed_per_configuration() {
     let (_, listened) = handshake(
         dialer(),
         standard.public_key(),
-        Suite::labeled(signer(1).public_key(), X25519, 0),
+        Suite::keyed(signer(1).public_key(), X25519, 0),
         make_listener(),
         vec![suite],
     );
     assert!(matches!(listened, Err(Error::UnableToDecode(_))));
 
-    let v2_suite = Suite::keyed::<recoverable::PublicKey, _>(X25519, Some(Version::V2(0)));
+    let v2_suite = Suite::named::<recoverable::PublicKey, _>(X25519, Some(Version::V2(0)));
     let (dialed, listened) = handshake(
         dialer(),
         standard.public_key(),
-        Suite::labeled(signer(1).public_key(), X25519, 0),
+        Suite::keyed(signer(1).public_key(), X25519, 0),
         make_listener(),
         vec![v2_suite],
     );
@@ -865,7 +865,7 @@ fn test_a_keyed_name_must_be_a_key(#[values(false, true)] stacked: bool) {
     let run = |dial: bool| -> (Result<Transcript, Error>, bool) {
         if stacked {
             let kinds = [TestKind::Ed25519, TestKind::Secp256r1];
-            let unnamed = Suite::keyed::<secp256r1::PublicKey, _>(X25519, None);
+            let unnamed = Suite::named::<secp256r1::PublicKey, _>(X25519, None);
             let (dialed, accepted) = if dial {
                 (unnamed, labeled(0, TestKind::Secp256r1))
             } else {
@@ -881,11 +881,11 @@ fn test_a_keyed_name_must_be_a_key(#[values(false, true)] stacked: bool) {
             let undecodable = matches!(listening, Err(Error::UnableToDecode(_)));
             return (dialing, undecodable);
         }
-        let unnamed = Suite::keyed::<ed25519::PublicKey, _>(X25519, None);
+        let unnamed = Suite::named::<ed25519::PublicKey, _>(X25519, None);
         let (dialed, accepted) = if dial {
-            (unnamed, Suite::labeled(key(0), X25519, 0))
+            (unnamed, Suite::keyed(key(0), X25519, 0))
         } else {
-            (Suite::labeled(key(1), X25519, 0), unnamed)
+            (Suite::keyed(key(1), X25519, 0), unnamed)
         };
         let (dialing, listening) = handshake(
             stock(U64::new(0), 0),
@@ -976,7 +976,7 @@ fn two_kems<K: Kem>(name: Name, peer: u64, kem: K) -> Sake<Name> {
 #[case::same_kem(true)]
 #[case::other_kem(false)]
 fn test_kem_selects_the_configuration(#[case] same: bool) {
-    let post_quantum = Suite::keyed::<ed25519::PublicKey, _>(MlKem768, None);
+    let post_quantum = Suite::named::<ed25519::PublicKey, _>(MlKem768, None);
     let accepted = if same {
         post_quantum.clone()
     } else {
@@ -1002,7 +1002,7 @@ fn test_kem_selects_the_configuration(#[case] same: bool) {
 /// frame it reads, and the dialer sends the shorter X25519 Syn.
 #[test]
 fn test_listener_rejects_a_syn_of_another_size() {
-    let post_quantum = Suite::keyed::<ed25519::PublicKey, _>(MlKem768, None);
+    let post_quantum = Suite::named::<ed25519::PublicKey, _>(MlKem768, None);
     let (dialed, listened) = handshake(
         two_kems(key(0), 0, MlKem768),
         key(1),
@@ -1060,7 +1060,7 @@ fn test_listener_rejects_an_oversized_syn_prefix() {
 fn test_listener_runs_a_less_preferred_kem(#[case] post_quantum: bool) {
     // Put the dialer's suite second in the listener's preference order.
     let classical = keyed(None);
-    let quantum = Suite::keyed::<ed25519::PublicKey, _>(MlKem768, None);
+    let quantum = Suite::named::<ed25519::PublicKey, _>(MlKem768, None);
     let (dialed, preferred) = if post_quantum {
         (quantum, classical)
     } else {
@@ -1087,7 +1087,7 @@ fn test_suite_equality() {
     assert_ne!(keyed(Some(Version::V2(1))), keyed(Some(Version::V2(2))));
     assert_ne!(
         keyed(None),
-        Suite::keyed::<secp256r1::PublicKey, _>(X25519, None)
+        Suite::named::<secp256r1::PublicKey, _>(X25519, None)
     );
 
     // A labeled suite is never a keyed one, even for the same key type.
@@ -1100,12 +1100,12 @@ fn test_suite_equality() {
     // Suites that differ in the KEM alone are different suites.
     assert_ne!(
         keyed(None),
-        Suite::keyed::<ed25519::PublicKey, _>(MlKem768, None)
+        Suite::named::<ed25519::PublicKey, _>(MlKem768, None)
     );
-    assert_ne!(ed25519, Suite::labeled(key(0), MlKem768, 0));
+    assert_ne!(ed25519, Suite::keyed(key(0), MlKem768, 0));
 
     // Labeled suites that differ in the scheme alone are different suites.
-    assert_ne!(ed25519, Suite::labeled(key(0), X25519, 1));
+    assert_ne!(ed25519, Suite::keyed(key(0), X25519, 1));
 }
 
 /// Checks that `Debug` tells apart, as a log must, suites that differ in the key type or
@@ -1117,26 +1117,26 @@ fn test_suite_debug() {
     // A keyed suite shows its version, and differs by key type, version and KEM.
     let version = Some(Version::V2(7));
     let suite = shown(&keyed(version));
-    assert!(suite.starts_with("Keyed {"), "{suite}");
+    assert!(suite.starts_with("Named {"), "{suite}");
     assert!(suite.contains("version: Some(V2(7))"), "{suite}");
     assert_ne!(suite, shown(&keyed(Some(Version::V2(8)))));
     assert_ne!(
         suite,
-        shown(&Suite::keyed::<secp256r1::PublicKey, _>(X25519, version))
+        shown(&Suite::named::<secp256r1::PublicKey, _>(X25519, version))
     );
     assert_ne!(
         suite,
-        shown(&Suite::keyed::<ed25519::PublicKey, _>(MlKem768, version))
+        shown(&Suite::named::<ed25519::PublicKey, _>(MlKem768, version))
     );
 
     // A labeled suite shows its key and scheme, and differs by key, scheme and KEM.
-    let suite = shown(&Suite::labeled(key(0), X25519, 7));
-    assert!(suite.starts_with("Labeled {"), "{suite}");
+    let suite = shown(&Suite::keyed(key(0), X25519, 7));
+    assert!(suite.starts_with("Keyed {"), "{suite}");
     assert!(suite.contains(&hex(&key(0).encode())), "{suite}");
     assert!(suite.contains("scheme: 7"), "{suite}");
-    assert_ne!(suite, shown(&Suite::labeled(key(1), X25519, 7)));
-    assert_ne!(suite, shown(&Suite::labeled(key(0), X25519, 8)));
-    assert_ne!(suite, shown(&Suite::labeled(key(0), MlKem768, 7)));
+    assert_ne!(suite, shown(&Suite::keyed(key(1), X25519, 7)));
+    assert_ne!(suite, shown(&Suite::keyed(key(0), X25519, 8)));
+    assert_ne!(suite, shown(&Suite::keyed(key(0), MlKem768, 7)));
 }
 
 /// Checks that a configuration cannot be added twice.
@@ -1193,7 +1193,7 @@ fn test_keyed_signature_verifies_under_the_name() {
     assert!(!verifier.verify(&key(2), &keyed(None), NAMESPACE, MESSAGE, &signature));
 
     // An Ed25519 name is not the encoding of a secp256r1 key.
-    let secp = Suite::keyed::<secp256r1::PublicKey, _>(X25519, None);
+    let secp = Suite::named::<secp256r1::PublicKey, _>(X25519, None);
     let signature = signer.sign(&secp, NAMESPACE, MESSAGE).unwrap();
     assert!(!verifier.verify(&key(0), &secp, NAMESPACE, MESSAGE, &signature));
 }
@@ -1207,17 +1207,17 @@ fn test_keyed_suites_give_the_name_as_the_key() {
     let handshake = multi(key(0), 0, &[TestKind::Ed25519]);
 
     // The key is the name under a keyed suite and under a label for the name's own key.
-    assert!(handshake.keyed(&key(1), &keyed(None)));
-    assert!(handshake.keyed(&key(1), &keyed(Some(Version::V0))));
-    assert!(handshake.keyed(&key(1), &labeled(1, TestKind::Ed25519)));
+    assert!(handshake.is_named(&key(1), &keyed(None)));
+    assert!(handshake.is_named(&key(1), &keyed(Some(Version::V0))));
+    assert!(handshake.is_named(&key(1), &labeled(1, TestKind::Ed25519)));
 
     // A label for another key gives that key.
-    assert!(!handshake.keyed(&key(1), &labeled(2, TestKind::Ed25519)));
-    assert!(!handshake.keyed(&label(1), &labeled(1, TestKind::Ed25519)));
+    assert!(!handshake.is_named(&key(1), &labeled(2, TestKind::Ed25519)));
+    assert!(!handshake.is_named(&label(1), &labeled(1, TestKind::Ed25519)));
 
     // A suite without a configuration gives no key.
-    let unconfigured = Suite::keyed::<ed25519::PublicKey, _>(MlKem768, None);
-    assert!(!handshake.keyed(&key(1), &unconfigured));
+    let unconfigured = Suite::named::<ed25519::PublicKey, _>(MlKem768, None);
+    assert!(!handshake.is_named(&key(1), &unconfigured));
 
     // Two secp256r1 schemes encode keys alike. Only the configuration whose keys have the
     // type of the name gives the name as the key.
@@ -1228,10 +1228,10 @@ fn test_keyed_suites_give_the_name_as_the_key() {
             .with(standard, X25519, Version::V1)
             .with(recoverable::PrivateKey::from_seed(0), X25519, Version::V1);
     let name = secp256r1::PrivateKey::from_seed(1).public_key();
-    assert!(handshake.keyed(&name, &Suite::keyed::<Wide, _>(X25519, None)));
-    assert!(!handshake.keyed(
+    assert!(handshake.is_named(&name, &Suite::named::<Wide, _>(X25519, None)));
+    assert!(!handshake.is_named(
         &name,
-        &Suite::keyed::<recoverable::PublicKey, _>(X25519, None)
+        &Suite::named::<recoverable::PublicKey, _>(X25519, None)
     ));
 }
 
@@ -1266,8 +1266,8 @@ fn test_signature_width_follows_the_suite(#[values(false, true)] ml_dsa_first: b
             .with(ed25519_signer.clone(), X25519, Version::V1)
             .with(ml_dsa_signer.clone(), X25519, Version::V1)
     };
-    let ed25519_suite = Suite::labeled(ed25519_signer.public_key(), X25519, 0);
-    let ml_dsa_suite = Suite::labeled(ml_dsa_signer.public_key(), X25519, 1);
+    let ed25519_suite = Suite::keyed(ed25519_signer.public_key(), X25519, 0);
+    let ml_dsa_suite = Suite::keyed(ml_dsa_signer.public_key(), X25519, 1);
     let widths = [
         (&ed25519_suite, ed25519::Signature::SIZE),
         (&ml_dsa_suite, ml_dsa::Signature::<ml_dsa::MlDsa65>::SIZE),

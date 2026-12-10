@@ -51,6 +51,6 @@ impl<N> Named<N> for () {
 /// named by the key it holds.
 impl<P: PublicKey> Named<P> for SakeCupsSuite {
     fn named(_: &P) -> Self {
-        Self::keyed::<P, _>(sake::X25519)
+        Self::named::<P, _>(sake::X25519)
     }
 }

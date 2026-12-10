@@ -2406,7 +2406,7 @@ mod tests {
                 namespace,
                 max_message_size,
                 transport_peer.clone(),
-                SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<ed25519::PublicKey, _>(sake::X25519),
                 stream,
                 sink,
             )
@@ -2482,7 +2482,7 @@ mod tests {
                         return None;
                     }
                     handshake.authenticate().await.ok().map(|()| {
-                        NonEmptyVec::new(SakeCupsSuite::keyed::<ed25519::PublicKey, _>(
+                        NonEmptyVec::new(SakeCupsSuite::named::<ed25519::PublicKey, _>(
                             sake::X25519,
                         ))
                     })

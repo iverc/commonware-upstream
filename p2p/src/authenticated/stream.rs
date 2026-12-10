@@ -158,7 +158,7 @@ mod tests {
                         NAMESPACE,
                         LIMIT,
                         |_| async move {
-                            Some(non_empty_vec![SakeCupsSuite::keyed::<PublicKey, _>(
+                            Some(non_empty_vec![SakeCupsSuite::named::<PublicKey, _>(
                                 sake::X25519
                             )])
                         },
@@ -170,7 +170,7 @@ mod tests {
                     .dial(
                         context.child("dialer"),
                         listener_key.clone(),
-                        SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                        SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                         dialer_stream,
                         dialer_sink,
                     )

@@ -269,7 +269,7 @@ fn main() {
                     MAX_MESSAGE_SIZE,
                     |peer| {
                         let out = validators.position(&peer).map(|_| {
-                            NonEmptyVec::new(SakeCupsSuite::keyed::<ed25519::PublicKey, _>(
+                            NonEmptyVec::new(SakeCupsSuite::named::<ed25519::PublicKey, _>(
                                 sake::X25519,
                             ))
                         });

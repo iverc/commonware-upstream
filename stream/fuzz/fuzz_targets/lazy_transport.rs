@@ -72,7 +72,7 @@ fn connect(sake: sake::Version, cups: cups::Version) -> TransportPair {
                     NAMESPACE,
                     MAX_MESSAGE_SIZE,
                     |_| async move {
-                        Some(non_empty_vec![SakeCupsSuite::keyed::<PublicKey, _>(X25519)])
+                        Some(non_empty_vec![SakeCupsSuite::named::<PublicKey, _>(X25519)])
                     },
                     listener_stream,
                     listener_sink,
@@ -86,7 +86,7 @@ fn connect(sake: sake::Version, cups: cups::Version) -> TransportPair {
                 NAMESPACE,
                 MAX_MESSAGE_SIZE,
                 listener_signer.public_key(),
-                SakeCupsSuite::keyed::<PublicKey, _>(X25519),
+                SakeCupsSuite::named::<PublicKey, _>(X25519),
                 dialer_stream,
                 dialer_sink,
             )

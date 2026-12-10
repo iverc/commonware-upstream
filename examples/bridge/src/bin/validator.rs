@@ -216,7 +216,7 @@ fn main() {
                 INDEXER_NAMESPACE,
                 MAX_MESSAGE_SIZE,
                 indexer.clone(),
-                SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<ed25519::PublicKey, _>(sake::X25519),
                 stream,
                 sink,
             )
