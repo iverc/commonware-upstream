@@ -46,6 +46,8 @@ pub mod __private {
     pub type CfgOf<S> = <<S as Verifier>::Certificate as Read>::Cfg;
 }
 
+type ResolveKind<Sc, K> = Arc<dyn Fn(Sc) -> Option<K> + Send + Sync>;
+
 /// Dynamic mapping from scope `Sc` to a scheme kind `K`, extended as scopes are decided.
 ///
 /// Once a scope is named, its scheme kind never changes:
@@ -60,12 +62,26 @@ pub mod __private {
 ///
 /// Clones share one index. On restart, repopulate every scope whose certificates may be read
 /// from storage before opening archives.
-#[derive(Clone, Debug)]
-pub struct Index<Sc, K>(Arc<RwLock<BTreeMap<Sc, K>>>);
+#[derive(Clone)]
+pub struct Index<Sc, K> {
+    kinds: Arc<RwLock<BTreeMap<Sc, K>>>,
+    resolve: Option<ResolveKind<Sc, K>>,
+}
+
+impl<Sc: Debug, K: Debug> Debug for Index<Sc, K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Index")
+            .field("kinds", &self.kinds)
+            .finish_non_exhaustive()
+    }
+}
 
 impl<Sc, K> Default for Index<Sc, K> {
     fn default() -> Self {
-        Self(Arc::new(RwLock::new(BTreeMap::new())))
+        Self {
+            kinds: Arc::new(RwLock::new(BTreeMap::new())),
+            resolve: None,
+        }
     }
 }
 
@@ -79,13 +95,22 @@ where
         Self::default()
     }
 
+    /// Resolve scopes from certified application history. Return no kind for
+    /// undecided scopes and preserve the kind of every decided scope.
+    pub fn with_resolver(resolve: impl Fn(Sc) -> Option<K> + Send + Sync + 'static) -> Self {
+        Self {
+            resolve: Some(Arc::new(resolve)),
+            ..Self::default()
+        }
+    }
+
     /// Records that `scope` uses `kind`.
     ///
     /// # Panics
     ///
     /// Panics if `scope` is already assigned a different kind.
     pub fn set(&self, scope: Sc, kind: K) {
-        let existing = *self.0.write().entry(scope).or_insert(kind);
+        let existing = *self.kinds.write().entry(scope).or_insert(kind);
         assert_eq!(
             existing, kind,
             "index must not change the kind for scope {scope:?}"
@@ -94,7 +119,8 @@ where
 
     /// Returns the kind recorded for `scope`, or `None` if undecided.
     pub fn get(&self, scope: Sc) -> Option<K> {
-        self.0.read().get(&scope).copied()
+        let recorded = self.kinds.read().get(&scope).copied();
+        recorded.or_else(|| self.resolve.as_ref()?.as_ref()(scope))
     }
 }
 
