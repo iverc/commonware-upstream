@@ -49,7 +49,7 @@ use tracing::{debug, error, info, warn};
 
 type EpochChannel<S> = (
     SubSender<S>,
-    SubReceiver<<S as commonware_p2p::LimitedSender>::PublicKey>,
+    SubReceiver<<S as commonware_p2p::LimitedSender>::Name>,
 );
 type EngineConfig<P, MV, A, L, B, T> =
     simplex::Config<<P as Provider>::Scheme, L, B, <MV as MarshalVariant>::Commitment, A, A, A, T>;
@@ -334,8 +334,8 @@ where
         start_engine: F,
     ) -> Handle<()>
     where
-        S: Sender<PublicKey = <P::Scheme as Verifier>::PublicKey>,
-        R: Receiver<PublicKey = <P::Scheme as Verifier>::PublicKey>,
+        S: Sender<Name = <P::Scheme as Verifier>::Name>,
+        R: Receiver<Name = <P::Scheme as Verifier>::Name>,
         F: Fn(
                 E,
                 EngineConfig<P, MV, A, L, B, T>,
