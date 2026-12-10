@@ -7,7 +7,8 @@
 //! [lookup] operates under the assumption that peer addresses are known in advance,
 //! and that they can be looked up by their identifiers.
 
-use commonware_stream::SakeCupsSuite;
+use commonware_cryptography::PublicKey;
+use commonware_stream::{SakeCupsSuite, sake};
 use std::fmt::Debug;
 
 mod channels;
@@ -48,8 +49,8 @@ impl<N> Named<N> for () {
 ///
 /// A name that is a label of the key's type is not told apart from a key, so every peer must be
 /// named by the key it holds.
-impl<P: Clone + Debug + Eq + Send + Sync + 'static> Named<P> for SakeCupsSuite<P> {
+impl<P: PublicKey> Named<P> for SakeCupsSuite {
     fn named(_: &P) -> Self {
-        Self::keyed()
+        Self::keyed::<P, _>(sake::X25519)
     }
 }
