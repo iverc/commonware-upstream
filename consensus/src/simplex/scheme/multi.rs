@@ -73,12 +73,26 @@ pub mod __private {
 ///
 /// Clones share one schedule. On restart, repopulate every epoch whose certificates may be read
 /// from storage before opening archives.
-#[derive(Clone, Debug)]
-pub struct Schedule<E>(Arc<RwLock<BTreeMap<Epoch, E>>>);
+#[derive(Clone)]
+pub struct Schedule<E> {
+    epochs: Arc<RwLock<BTreeMap<Epoch, E>>>,
+    resolve: Option<Arc<dyn Fn(Epoch) -> Option<E> + Send + Sync>>,
+}
+
+impl<E: Debug> Debug for Schedule<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Schedule")
+            .field("epochs", &self.epochs)
+            .finish_non_exhaustive()
+    }
+}
 
 impl<E> Default for Schedule<E> {
     fn default() -> Self {
-        Self(Arc::new(RwLock::new(BTreeMap::new())))
+        Self {
+            epochs: Arc::new(RwLock::new(BTreeMap::new())),
+            resolve: None,
+        }
     }
 }
 
@@ -88,13 +102,22 @@ impl<E: Copy + Eq + Debug + Send + Sync + 'static> Schedule<E> {
         Self::default()
     }
 
+    /// Resolve epochs against a caller's certified epoch history. The resolver
+    /// must return no era for undecided epochs and never change a decided era.
+    pub fn with_resolver(resolve: impl Fn(Epoch) -> Option<E> + Send + Sync + 'static) -> Self {
+        Self {
+            resolve: Some(Arc::new(resolve)),
+            ..Self::default()
+        }
+    }
+
     /// Records that `epoch` uses `era`.
     ///
     /// # Panics
     ///
     /// Panics if `epoch` is already assigned a different era.
     pub fn set(&self, epoch: Epoch, era: E) {
-        let existing = *self.0.write().entry(epoch).or_insert(era);
+        let existing = *self.epochs.write().entry(epoch).or_insert(era);
         assert_eq!(
             existing, era,
             "schedule must not change the era for epoch {epoch}"
@@ -103,7 +126,8 @@ impl<E: Copy + Eq + Debug + Send + Sync + 'static> Schedule<E> {
 
     /// Returns the era recorded for `epoch`, or `None` if undecided.
     pub fn get(&self, epoch: Epoch) -> Option<E> {
-        self.0.read().get(&epoch).copied()
+        let recorded = self.epochs.read().get(&epoch).copied();
+        recorded.or_else(|| self.resolve.as_ref()?.as_ref()(epoch))
     }
 }
 
