@@ -350,7 +350,8 @@ mod tests {
                 while let Some(message) = tracker_rx.recv().await {
                     match message {
                         tracker::Message::Acceptable { responder, .. } => {
-                            let _ = responder.send(vec![SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)]);
+                            let _ = responder
+                                .send(vec![SakeCupsSuite::named::<PublicKey, _>(sake::X25519)]);
                         }
                         tracker::Message::Listen { reservation, .. } => {
                             let _ = reservation.send(None);
@@ -501,7 +502,8 @@ mod tests {
                 while let Some(message) = tracker_rx.recv().await {
                     match message {
                         tracker::Message::Acceptable { responder, .. } => {
-                            let _ = responder.send(vec![SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)]);
+                            let _ = responder
+                                .send(vec![SakeCupsSuite::named::<PublicKey, _>(sake::X25519)]);
                         }
                         tracker::Message::Listen { reservation, .. } => {
                             let _ = reservation.send(None);
