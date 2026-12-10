@@ -566,7 +566,7 @@ mod tests {
                 tasks.push(context.spawn(move |_| {
                     actor.run(
                         peer,
-                        SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                        SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                         0,
                         greeting,
                         connection,
@@ -708,7 +708,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -829,7 +829,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -960,7 +960,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -1105,7 +1105,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk_clone.clone(),
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -1238,7 +1238,7 @@ mod tests {
             let result = peer_actor
                 .run(
                     local_pk,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                     0,
                     greeting,
                     (remote_sender, remote_receiver),
@@ -1313,7 +1313,7 @@ mod tests {
                 STREAM_NAMESPACE,
                 MAX_MESSAGE_SIZE,
                 local_pk,
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
                 remote_stream,
                 remote_sink,
             )
@@ -1499,14 +1499,14 @@ mod tests {
             remote_pk.clone(),
             remote_signer.clone(),
             local.clone(),
-            SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+            SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
         )
         .await;
         let mut running = start(
             context,
             local,
             remote_pk.clone(),
-            SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+            SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
             connection,
         );
         let greeting = record(context, remote_pk, &remote_signer);
@@ -1514,7 +1514,7 @@ mod tests {
         assert_tracked(
             &tracked(&mut running.1).await,
             &greeting,
-            &SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+            &SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
         );
         (remote, running)
     }
@@ -1550,7 +1550,7 @@ mod tests {
             let key = PrivateKey::from_seed(1);
             let local = PrivateKey::from_seed(2);
             let name = name_signer.public_key();
-            let suite = SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0);
+            let suite = SakeCupsSuite::keyed(key.public_key(), sake::X25519, 0);
             let (mut remote, connection) = connect(
                 &context,
                 name.clone(),
@@ -1627,8 +1627,8 @@ mod tests {
             // Two sets register a label under different keys. Ask for the first, then the second.
             let name = PrivateKey::from_seed(100).public_key();
             let (key_a, key_b) = (PrivateKey::from_seed(10), PrivateKey::from_seed(11));
-            let suite_a = SakeCupsSuite::labeled(key_a.public_key(), sake::X25519, 0);
-            let suite_b = SakeCupsSuite::labeled(key_b.public_key(), sake::X25519, 0);
+            let suite_a = SakeCupsSuite::keyed(key_a.public_key(), sake::X25519, 0);
+            let suite_b = SakeCupsSuite::keyed(key_b.public_key(), sake::X25519, 0);
             let held = sets([
                 (0, name.clone(), suite_a.clone()),
                 (1, name.clone(), suite_b),
@@ -1682,7 +1682,7 @@ mod tests {
             // Ask for set 0, then for set 1 with set 0 evicted.
             let name = PrivateKey::from_seed(100).public_key();
             let key = PrivateKey::from_seed(10);
-            let suite = SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0);
+            let suite = SakeCupsSuite::keyed(key.public_key(), sake::X25519, 0);
             mailbox.bit_vec(bit_vec(0), sets([(0, name.clone(), suite.clone())]));
             mailbox.bit_vec(bit_vec(1), sets([(1, name.clone(), suite.clone())]));
             bit_vecs(&mut remote, 2).await;
@@ -1718,12 +1718,12 @@ mod tests {
             let first = (
                 0,
                 leaving.public_key(),
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
             );
             let second = (
                 1,
                 joining.public_key(),
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
             );
             mailbox.bit_vec(bit_vec(0), sets([first.clone()]));
             mailbox.bit_vec(bit_vec(1), sets([first, second]));

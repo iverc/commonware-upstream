@@ -404,7 +404,7 @@ mod tests {
             // Check that the greeting uses the upgrader's identity and the gossip namespace.
             network.tracker.start();
             oracle.track(0, Set::try_from([local.clone(), peer.clone()]).unwrap());
-            let keyed = SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519);
+            let keyed = SakeCupsSuite::named::<PublicKey, _>(sake::X25519);
             let _reservation = network
                 .tracker_mailbox
                 .listen(peer.clone(), keyed.clone())
@@ -444,7 +444,7 @@ mod tests {
             );
             let (network, _oracle) = Network::new(context.child("network"), cfg);
             network.tracker.start();
-            let keyed = SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519);
+            let keyed = SakeCupsSuite::named::<PublicKey, _>(sake::X25519);
             assert_eq!(
                 network.tracker_mailbox.acceptable(boot.clone()).await,
                 [keyed.clone()]

@@ -278,7 +278,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, N: Array, S: Suite, G: Clone + '
             let keys = &self.myself.keys;
             let mut updated = false;
             for suite in record.suites() {
-                if !keys.keyed(&peer, &suite) {
+                if !keys.is_named(&peer, &suite) {
                     continue;
                 }
                 updated |= record.update(suite, info.clone());
@@ -339,7 +339,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, N: Array, S: Suite, G: Clone + '
                 self.metrics.tracked.inc();
                 Record::unknown()
             });
-            record.refute(suite, |suite| keys.keyed(primary, suite));
+            record.refute(suite, |suite| keys.is_named(primary, suite));
             record.register(index, suite.clone());
             if record.needs_teardown() {
                 kill_peers.push(primary.clone());
@@ -354,7 +354,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, N: Array, S: Suite, G: Clone + '
                 self.metrics.tracked.inc();
                 Record::unknown()
             });
-            record.refute(&suite, |suite| keys.keyed(secondary, suite));
+            record.refute(&suite, |suite| keys.is_named(secondary, suite));
             record.register(index, suite);
             if record.needs_teardown() {
                 kill_peers.push(secondary.clone());
@@ -610,7 +610,7 @@ impl<E: Spawner + Rng + Clock + RuntimeMetrics, N: Array, S: Suite, G: Clone + '
             // but within our synchrony bound. Avoid sharing this information as it could get us
             // blocked by other peers due to clock skew. Consider timestamps earlier than the
             // current time to be safe enough to share.
-            let keyed = self.myself.keys.keyed(peer, suite);
+            let keyed = self.myself.keys.is_named(peer, suite);
             peers.extend(
                 info.filter(|i| i.timestamp <= now)
                     .map(|info| (info, keyed)),
@@ -3160,7 +3160,7 @@ mod tests {
             *suite != 3
         }
 
-        fn keyed(&self, name: &PublicKey, suite: &u8) -> bool {
+        fn is_named(&self, name: &PublicKey, suite: &u8) -> bool {
             self.supports(suite) && PrivateKey::from_seed(u64::from(*suite)).public_key() == *name
         }
     }

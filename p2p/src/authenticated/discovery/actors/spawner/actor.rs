@@ -368,7 +368,7 @@ mod tests {
                 &context,
                 peer_signer,
                 signer.clone(),
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
             )
             .await;
             let (mut spawner, mut tracker_receiver, _router_receiver, releaser, _handle) =
@@ -380,7 +380,7 @@ mod tests {
                 spawner.spawn(
                     spawner_connection,
                     reservation,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519)
                 ),
                 Unreliable::new(Feedback::Ok)
             );
@@ -420,7 +420,7 @@ mod tests {
                 &context,
                 peer_signer,
                 signer.clone(),
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
             )
             .await;
             let (mut spawner, mut tracker_receiver, mut router_receiver, releaser, _handle) =
@@ -432,7 +432,7 @@ mod tests {
                 spawner.spawn(
                     spawner_connection,
                     reservation,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519)
                 ),
                 Unreliable::new(Feedback::Ok)
             );
@@ -494,7 +494,7 @@ mod tests {
                 &context,
                 peer_signer,
                 signer.clone(),
-                SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519),
+                SakeCupsSuite::named::<PublicKey, _>(sake::X25519),
             )
             .await;
             let (mut spawner, mut tracker_receiver, mut router_receiver, releaser, handle) =
@@ -505,7 +505,7 @@ mod tests {
                 spawner.spawn(
                     spawner_connection,
                     reservation,
-                    SakeCupsSuite::keyed::<PublicKey, _>(sake::X25519)
+                    SakeCupsSuite::named::<PublicKey, _>(sake::X25519)
                 ),
                 Unreliable::new(Feedback::Ok)
             );
@@ -722,7 +722,7 @@ mod tests {
     /// Returns a suite that names the peer by its key, distinct for each `suite`.
     fn keyed(suite: u8) -> Suite {
         cups::Suite {
-            handshake: sake::Suite::keyed::<PublicKey, _>(
+            handshake: sake::Suite::named::<PublicKey, _>(
                 sake::X25519,
                 Some(sake::Version::V2(suite)),
             ),

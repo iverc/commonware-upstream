@@ -526,8 +526,8 @@ pub trait Keys<N, S, G>: Send + Sync + 'static {
     fn supports(&self, suite: &S) -> bool;
 
     /// Returns whether the key `suite` gives the peer named `name` is `name` itself
-    /// ([Records::keyed]).
-    fn keyed(&self, name: &N, suite: &S) -> bool;
+    /// ([Records::is_named]).
+    fn is_named(&self, name: &N, suite: &S) -> bool;
 }
 
 impl<U: Upgrader> Keys<U::Name, U::Suite, U::Signature> for U {
@@ -550,8 +550,8 @@ impl<U: Upgrader> Keys<U::Name, U::Suite, U::Signature> for U {
         Records::signature_cfg(self, suite).is_some()
     }
 
-    fn keyed(&self, name: &U::Name, suite: &U::Suite) -> bool {
-        Records::keyed(self, name, suite)
+    fn is_named(&self, name: &U::Name, suite: &U::Suite) -> bool {
+        Records::is_named(self, name, suite)
     }
 }
 
@@ -659,7 +659,7 @@ impl<P: Signer, S> Keys<P::PublicKey, S, P::Signature> for Keyed<P> {
         true
     }
 
-    fn keyed(&self, _: &P::PublicKey, _: &S) -> bool {
+    fn is_named(&self, _: &P::PublicKey, _: &S) -> bool {
         true
     }
 }
@@ -690,7 +690,7 @@ impl<P: Signer> Keys<P::PublicKey, u8, P::Signature> for Parity<P> {
         true
     }
 
-    fn keyed(&self, _: &P::PublicKey, suite: &u8) -> bool {
+    fn is_named(&self, _: &P::PublicKey, suite: &u8) -> bool {
         suite.is_multiple_of(2)
     }
 }
@@ -919,7 +919,7 @@ mod tests {
 
     /// Returns the keyed secp256r1 suite for [TestUpgrader].
     fn keyed_suite() -> SakeCupsSuite {
-        SakeCupsSuite::keyed::<PublicKey, _>(X25519)
+        SakeCupsSuite::named::<PublicKey, _>(X25519)
     }
 
     /// Reads the signature of a record naming any peer, for the peer set at `index`.
@@ -1694,8 +1694,8 @@ mod tests {
                 handshake,
                 version: None,
             };
-            let keyed = suite(sake::Suite::keyed::<ed25519::PublicKey, _>(X25519, None));
-            let labeled = |key: &MlDsa| suite(sake::Suite::labeled(key.public_key(), X25519, 1));
+            let keyed = suite(sake::Suite::named::<ed25519::PublicKey, _>(X25519, None));
+            let labeled = |key: &MlDsa| suite(sake::Suite::keyed(key.public_key(), X25519, 1));
 
             // The first peer is named by its Ed25519 key. The name of the second is a label for
             // its ML-DSA-65 key.

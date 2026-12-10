@@ -58,7 +58,7 @@
 //! signature must verify under the key that suite gives the peer, as the handshake would
 //! authenticate it. A node signs its own record with its key of the configuration a suite
 //! selects. A record made under a suite that gives the peer the key its name is
-//! ([`Records::keyed`]) also verifies under the name alone, as every record does on a network of
+//! ([`Records::is_named`]) also verifies under the name alone, as every record does on a network of
 //! peers named by their keys. Such a network must keep the type of its names while nodes on older
 //! software remain, as that type is what reads and verifies their records. The signature covers
 //! the address and the time but not the name, so two names must never be registered with the same
@@ -436,7 +436,7 @@ pub trait Records<N: Array, S>: Clone + Send + Sync + 'static {
     /// is then the record a network of peers named by their keys exchanges.
     ///
     /// Returns `false` if there is no configuration for the suite.
-    fn keyed(&self, name: &N, suite: &S) -> bool;
+    fn is_named(&self, name: &N, suite: &S) -> bool;
 
     /// Returns the configuration to read a [Self::Signature] made by a key of the name's own type
     /// (for legacy `Peers` gossip), or `None` when peer names are not signing keys.
@@ -501,8 +501,8 @@ impl<N: Array> Records<N, sake::Suite> for Sake<N> {
         Self::default_suite(self, name)
     }
 
-    fn keyed(&self, name: &N, suite: &sake::Suite) -> bool {
-        Self::keyed(self, name, suite)
+    fn is_named(&self, name: &N, suite: &sake::Suite) -> bool {
+        Self::is_named(self, name, suite)
     }
 
     fn named_signature_cfg(&self) -> Option<usize> {
@@ -561,8 +561,8 @@ where
         self.handshake.default_suite(name).map(cups::Suite::new)
     }
 
-    fn keyed(&self, name: &H::Name, suite: &cups::Suite<H::Suite>) -> bool {
-        self.handshake.keyed(name, &suite.handshake)
+    fn is_named(&self, name: &H::Name, suite: &cups::Suite<H::Suite>) -> bool {
+        self.handshake.is_named(name, &suite.handshake)
     }
 
     fn named_signature_cfg(&self) -> Option<<H::Signature as Read>::Cfg> {
@@ -3006,9 +3006,9 @@ mod tests {
     fn test_sake_verifies_under_the_suite_key() {
         let signer = ed25519::PrivateKey::from_seed(0);
         let key = signer.public_key();
-        let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
-        let labeled = sake::Suite::labeled(key.clone(), sake::X25519, 0);
-        let other = sake::Suite::labeled(
+        let keyed = sake::Suite::named::<ed25519::PublicKey, _>(sake::X25519, None);
+        let labeled = sake::Suite::keyed(key.clone(), sake::X25519, 0);
+        let other = sake::Suite::keyed(
             ed25519::PrivateKey::from_seed(1).public_key(),
             sake::X25519,
             0,
@@ -3069,7 +3069,7 @@ mod tests {
             );
             assert_eq!(
                 Records::default_suite(&stock.handshake, &name),
-                Some(sake::Suite::keyed::<ed25519::PublicKey, _>(
+                Some(sake::Suite::named::<ed25519::PublicKey, _>(
                     sake::X25519,
                     None
                 ))
@@ -3118,23 +3118,27 @@ mod tests {
         let signer = ed25519::PrivateKey::from_seed(0);
         let name = ed25519::PrivateKey::from_seed(1).public_key();
         let other = ed25519::PrivateKey::from_seed(2).public_key();
-        let labeled = |key: &ed25519::PublicKey| sake::Suite::labeled(key.clone(), sake::X25519, 0);
+        let labeled = |key: &ed25519::PublicKey| sake::Suite::keyed(key.clone(), sake::X25519, 0);
 
         // Names are keys of the signer's type.
         let stock = Config::test(signer.clone(), local_address(0), Vec::new(), 0).handshake;
         for version in [None, Some(sake::Version::V0), Some(sake::Version::V1)] {
-            let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, version);
-            assert!(Records::keyed(&stock.handshake, &name, &keyed));
+            let keyed = sake::Suite::named::<ed25519::PublicKey, _>(sake::X25519, version);
+            assert!(Records::is_named(&stock.handshake, &name, &keyed));
         }
-        assert!(Records::keyed(&stock.handshake, &name, &labeled(&name)));
-        assert!(!Records::keyed(&stock.handshake, &name, &labeled(&other)));
+        assert!(Records::is_named(&stock.handshake, &name, &labeled(&name)));
+        assert!(!Records::is_named(
+            &stock.handshake,
+            &name,
+            &labeled(&other)
+        ));
         let suite = |handshake| cups::Suite {
             handshake,
             version: Some(cups::Version::V0),
         };
-        let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
-        assert!(Records::keyed(&stock, &name, &suite(keyed)));
-        assert!(!Records::keyed(&stock, &name, &suite(labeled(&other))));
+        let keyed = sake::Suite::named::<ed25519::PublicKey, _>(sake::X25519, None);
+        assert!(Records::is_named(&stock, &name, &suite(keyed)));
+        assert!(!Records::is_named(&stock, &name, &suite(labeled(&other))));
 
         // Names are of another type than the signer's keys. The name gives a suite, but the key
         // that suite gives is not the name.
@@ -3146,9 +3150,9 @@ mod tests {
             Duration::from_secs(10),
         )
         .with(key, sake::X25519, sake::Version::V1);
-        let keyed = sake::Suite::keyed::<recoverable::PublicKey, _>(sake::X25519, None);
+        let keyed = sake::Suite::named::<recoverable::PublicKey, _>(sake::X25519, None);
         assert_eq!(Records::default_suite(&typed, &wide), Some(keyed.clone()));
-        assert!(!Records::keyed(&typed, &wide, &keyed));
+        assert!(!Records::is_named(&typed, &wide, &keyed));
 
         // A handshake of several configurations, under Cups.
         let multi = Cups::<_, ChaCha20Poly1305>::new(
@@ -3165,10 +3169,10 @@ mod tests {
             handshake,
             version: None,
         };
-        let keyed = sake::Suite::keyed::<ed25519::PublicKey, _>(sake::X25519, None);
-        let label = sake::Suite::labeled(other, sake::X25519, 0);
-        assert!(Records::keyed(&multi, &name, &suite(keyed)));
-        assert!(!Records::keyed(&multi, &name, &suite(label)));
+        let keyed = sake::Suite::named::<ed25519::PublicKey, _>(sake::X25519, None);
+        let label = sake::Suite::keyed(other, sake::X25519, 0);
+        assert!(Records::is_named(&multi, &name, &suite(keyed)));
+        assert!(!Records::is_named(&multi, &name, &suite(label)));
     }
 
     /// Applies the timing of [Config::test] to `config`.
@@ -3250,7 +3254,7 @@ mod tests {
             let suites = Map::from_iter_dedup(names.iter().zip(&keys).map(|(name, key)| {
                 (
                     name.clone(),
-                    SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0),
+                    SakeCupsSuite::keyed(key.public_key(), sake::X25519, 0),
                 )
             }));
 
@@ -3331,7 +3335,7 @@ mod tests {
             Map::from_iter_dedup(self.names().into_iter().map(|name| {
                 (
                     name,
-                    SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519),
+                    SakeCupsSuite::named::<ed25519::PublicKey, _>(sake::X25519),
                 )
             }))
         }
@@ -3342,7 +3346,7 @@ mod tests {
                 |(name, key)| {
                     (
                         name,
-                        SakeCupsSuite::labeled(key.public_key(), sake::X25519, 1),
+                        SakeCupsSuite::keyed(key.public_key(), sake::X25519, 1),
                     )
                 },
             ))
@@ -3570,7 +3574,7 @@ mod tests {
             .with(Secp256r1::from_seed(0), sake::X25519, sake::Version::V1),
             cups::Version::V1,
         );
-        let suite = SakeCupsSuite::keyed::<ed25519::PublicKey, _>(sake::X25519);
+        let suite = SakeCupsSuite::named::<ed25519::PublicKey, _>(sake::X25519);
         let stock_record = types::Myself {
             public_key: name.clone(),
             ingress: local_address(3000).into(),
@@ -3725,7 +3729,7 @@ mod tests {
             let suites = Map::from_iter_dedup(names.iter().zip(&keys).map(|(name, key)| {
                 (
                     name.clone(),
-                    SakeCupsSuite::labeled(key.public_key(), sake::X25519, 0),
+                    SakeCupsSuite::keyed(key.public_key(), sake::X25519, 0),
                 )
             }));
 
