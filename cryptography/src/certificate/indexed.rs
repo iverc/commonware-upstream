@@ -779,6 +779,23 @@ mod tests {
     }
 
     #[test]
+    fn index_resolves_certified_scopes_through_clones() {
+        let certified = Arc::new(RwLock::new(BTreeMap::new()));
+        let index = Index::with_resolver({
+            let certified = Arc::clone(&certified);
+            move |scope| certified.read().get(&scope).copied()
+        });
+        let archived = index.clone();
+
+        assert_eq!(archived.get(7), None);
+        certified.write().insert(7, true);
+        assert_eq!(archived.get(7), Some(true));
+        index.set(8, false);
+        assert_eq!(archived.get(8), Some(false));
+        assert_eq!(archived.get(9), None);
+    }
+
+    #[test]
     #[should_panic(expected = "index must not change the kind")]
     fn index_panics_on_conflicting_kind() {
         let index = Index::new();
