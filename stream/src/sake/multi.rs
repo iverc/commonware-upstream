@@ -5,11 +5,9 @@ use super::protocol::{
     send_handshake_frame, window,
 };
 use crate::utils::codec::{recv_frame, send_frame};
-use commonware_codec::{
-    Buf, Copying, DecodeExt, Encode, EncodeSize, Error as CodecError, FixedSize, Read, Write,
-};
+use commonware_codec::{DecodeExt, Encode, Error as CodecError, FixedSize};
 use commonware_cryptography::{
-    Kem, PublicKey, Signer, Verifier,
+    Kem, PublicKey, Signer,
     handshake::sake::{
         Ack, Context, ListenState, Names, Syn, SynAck, Version, dial_end, dial_start, listen_end,
         listen_start,
@@ -17,7 +15,14 @@ use commonware_cryptography::{
     transcript::Transcript,
 };
 use commonware_formatting::hex;
-use commonware_runtime::{BufMut, Clock, IoBuf, IoBufs, Sink, Stream};
+use commonware_macros::{stability, stability_scope};
+use commonware_runtime::{Clock, IoBuf, IoBufs, Sink, Stream};
+
+stability_scope!(ALPHA {
+    use commonware_codec::{Buf, Copying, EncodeSize, Read, Write};
+    use commonware_cryptography::Verifier;
+    use commonware_runtime::BufMut;
+});
 use commonware_utils::{Array, vec::NonEmptyVec};
 use rand_core::CryptoRng;
 use std::{
@@ -207,6 +212,7 @@ trait Mode: Send + Sync {
     fn named(&self, name: &[u8]) -> Result<Arc<dyn Any + Send + Sync>, Error>;
 
     /// Returns the public key type of this configuration.
+    #[stability(ALPHA)]
     fn key_type(&self) -> TypeId;
 
     /// Encoded size of the `Syn` of this configuration.
@@ -243,10 +249,12 @@ trait Mode: Send + Sync {
     ) -> Result<(ListenState, IoBuf), Error>;
 
     /// Encoded size of a signature of this configuration.
+    #[stability(ALPHA)]
     fn signature_size(&self) -> usize;
 
     /// Signs `message` in `namespace` with the signer of this configuration, returning the
     /// encoded signature.
+    #[stability(ALPHA)]
     fn sign(&self, namespace: &[u8], message: &[u8]) -> IoBuf;
 
     /// Returns whether `signature` is the encoding of a signature of this configuration that
@@ -255,6 +263,7 @@ trait Mode: Send + Sync {
     /// # Panics
     ///
     /// Panics if `key` is not of the public key type of this configuration.
+    #[stability(ALPHA)]
     fn verify(
         &self,
         key: &(dyn Any + Send + Sync),
@@ -305,6 +314,7 @@ impl<S: Signer, K: Kem> Mode for Pair<S, K> {
         Ok(Arc::new(named::<S::PublicKey>(name)?))
     }
 
+    #[stability(ALPHA)]
     fn key_type(&self) -> TypeId {
         TypeId::of::<S::PublicKey>()
     }
@@ -345,14 +355,17 @@ impl<S: Signer, K: Kem> Mode for Pair<S, K> {
         Ok((state, IoBuf::from(syn_ack.encode())))
     }
 
+    #[stability(ALPHA)]
     fn signature_size(&self) -> usize {
         S::Signature::SIZE
     }
 
+    #[stability(ALPHA)]
     fn sign(&self, namespace: &[u8], message: &[u8]) -> IoBuf {
         IoBuf::from(self.signer.sign(namespace, message).encode())
     }
 
+    #[stability(ALPHA)]
     fn verify(
         &self,
         key: &(dyn Any + Send + Sync),
@@ -368,39 +381,41 @@ impl<S: Signer, K: Kem> Mode for Pair<S, K> {
     }
 }
 
-/// A signature of the configuration a [Suite] selects, held as its encoding.
-///
-/// It encodes as that encoding alone, as the signer of the configuration encodes it, so what a
-/// configuration signs reads the same whether [Multi] or a [Sake](super::Sake) with that signer
-/// made it. A reader takes the width from the configuration the suite of the signature selects
-/// ([Multi::signature_cfg]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
-pub struct Signature(IoBuf);
+stability_scope!(ALPHA {
+    /// A signature of the configuration a [Suite] selects, held as its encoding.
+    ///
+    /// It encodes as that encoding alone, as the signer of the configuration encodes it, so what a
+    /// configuration signs reads the same whether [Multi] or a [Sake](super::Sake) with that
+    /// signer made it. A reader takes the width from the configuration the suite of the signature
+    /// selects ([Multi::signature_cfg]).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+    pub struct Signature(IoBuf);
 
-impl Write for Signature {
-    fn write(&self, buf: &mut impl BufMut) {
-        buf.put_slice(self.0.as_ref());
+    impl Write for Signature {
+        fn write(&self, buf: &mut impl BufMut) {
+            buf.put_slice(self.0.as_ref());
+        }
     }
-}
 
-impl EncodeSize for Signature {
-    fn encode_size(&self) -> usize {
-        self.0.len()
+    impl EncodeSize for Signature {
+        fn encode_size(&self) -> usize {
+            self.0.len()
+        }
     }
-}
 
-impl Read for Signature {
-    /// Width of the signature.
-    type Cfg = usize;
+    impl Read for Signature {
+        /// Width of the signature.
+        type Cfg = usize;
 
-    fn read_cfg(buf: &mut impl Buf, width: &usize) -> Result<Self, CodecError> {
-        let signature = buf
-            .try_take_owned(*width)
-            .map_err(|_| CodecError::EndOfBuffer)?;
-        Ok(Self(signature))
+        fn read_cfg(buf: &mut impl Buf, width: &usize) -> Result<Self, CodecError> {
+            let signature = buf
+                .try_take_owned(*width)
+                .map_err(|_| CodecError::EndOfBuffer)?;
+            Ok(Self(signature))
+        }
     }
-}
+});
 
 /// Implements [crate::Handshake] with SAKE, running one of several configurations with each
 /// peer.
@@ -511,6 +526,7 @@ impl<N> Multi<N> {
     /// Signs `message` in `namespace` with the signer of the configuration `suite` selects.
     ///
     /// Returns `None` if no configuration was added for the suite.
+    #[stability(ALPHA)]
     pub fn sign(&self, suite: &Suite, namespace: &[u8], message: &[u8]) -> Option<Signature> {
         let mode = self.mode(&suite.id)?;
         Some(Signature(mode.sign(namespace, message)))
@@ -518,11 +534,13 @@ impl<N> Multi<N> {
 
     /// Returns the width of a [Signature] of the configuration `suite` selects, or `None` if no
     /// configuration was added for the suite.
+    #[stability(ALPHA)]
     pub fn signature_cfg(&self, suite: &Suite) -> Option<usize> {
         Some(self.mode(&suite.id)?.signature_size())
     }
 
     /// Returns the width of the largest [Signature] of any added configuration.
+    #[stability(ALPHA)]
     pub fn max_signature_size(&self) -> usize {
         self.modes
             .iter()
@@ -532,78 +550,84 @@ impl<N> Multi<N> {
     }
 }
 
-impl<N: Array> Multi<N> {
-    /// Returns whether `signature` verifies `message` in `namespace` under the key `suite` gives
-    /// the peer named `name`.
-    ///
-    /// The signature is checked under the configuration the suite selects and no other. Returns
-    /// `false` if no configuration was added for the suite, if the signature is not one of its
-    /// scheme, or if the suite is keyed and `name` is not the encoding of a key of its type.
-    pub fn verify(
-        &self,
-        name: &N,
-        suite: &Suite,
-        namespace: &[u8],
-        message: &[u8],
-        signature: &Signature,
-    ) -> bool {
-        let Some(mode) = self.mode(&suite.id) else {
-            return false;
-        };
-        suite
-            .peer_key(mode.as_ref(), &name.encode())
-            .is_ok_and(|key| mode.verify(key.as_ref(), namespace, message, signature.0.as_ref()))
-    }
+stability_scope!(ALPHA {
+    impl<N: Array> Multi<N> {
+        /// Returns whether `signature` verifies `message` in `namespace` under the key
+        /// `suite` gives the peer named `name`.
+        ///
+        /// The signature is checked under the configuration the suite selects and no other.
+        /// Returns `false` if no configuration was added for the suite, if the signature is not
+        /// one of its scheme, or if the suite is keyed and `name` is not the encoding of a key
+        /// of its type.
+        pub fn verify(
+            &self,
+            name: &N,
+            suite: &Suite,
+            namespace: &[u8],
+            message: &[u8],
+            signature: &Signature,
+        ) -> bool {
+            let Some(mode) = self.mode(&suite.id) else {
+                return false;
+            };
+            suite
+                .peer_key(mode.as_ref(), &name.encode())
+                .is_ok_and(|key| {
+                    mode.verify(key.as_ref(), namespace, message, signature.0.as_ref())
+                })
+        }
 
-    /// Returns a configuration whose public key type is `N`, if one was added.
-    fn named_mode(&self) -> Option<&dyn Mode> {
-        let name_type = TypeId::of::<N>();
-        self.modes
-            .iter()
-            .find(|(_, mode)| mode.key_type() == name_type)
-            .map(|(_, mode)| mode.as_ref())
-    }
+        /// Returns a configuration whose public key type is `N`, if one was added.
+        fn named_mode(&self) -> Option<&dyn Mode> {
+            let name_type = TypeId::of::<N>();
+            self.modes
+                .iter()
+                .find(|(_, mode)| mode.key_type() == name_type)
+                .map(|(_, mode)| mode.as_ref())
+        }
 
-    /// Returns the width of a [Signature] made by a key of type `N`, or `None` if no added
-    /// configuration uses `N` as its public key type.
-    pub fn named_signature_cfg(&self) -> Option<usize> {
-        self.named_mode().map(Mode::signature_size)
-    }
+        /// Returns the width of a [Signature] made by a key of type `N`, or `None` if no added
+        /// configuration uses `N` as its public key type.
+        pub fn named_signature_cfg(&self) -> Option<usize> {
+            self.named_mode().map(Mode::signature_size)
+        }
 
-    /// Returns whether `signature` verifies `message` in `namespace` under the key `name`
-    /// itself is, using an added configuration whose public key type is `N`.
-    ///
-    /// Returns `false` if no added configuration uses `N` as its public key type or `name` does
-    /// not decode as a key of that type.
-    pub fn verify_named(
-        &self,
-        name: &N,
-        namespace: &[u8],
-        message: &[u8],
-        signature: &Signature,
-    ) -> bool {
-        let Some(mode) = self.named_mode() else {
-            return false;
-        };
-        let Ok(key) = mode.named(&name.encode()) else {
-            return false;
-        };
-        mode.verify(key.as_ref(), namespace, message, signature.0.as_ref())
-    }
+        /// Returns whether `signature` verifies `message` in `namespace` under the key `name`
+        /// itself is, using an added configuration whose public key type is `N`.
+        ///
+        /// Returns `false` if no added configuration uses `N` as its public key type or `name`
+        /// does not decode as a key of that type.
+        pub fn verify_named(
+            &self,
+            name: &N,
+            namespace: &[u8],
+            message: &[u8],
+            signature: &Signature,
+        ) -> bool {
+            let Some(mode) = self.named_mode() else {
+                return false;
+            };
+            let Ok(key) = mode.named(&name.encode()) else {
+                return false;
+            };
+            mode.verify(key.as_ref(), namespace, message, signature.0.as_ref())
+        }
 
-    /// Returns whether the key `suite` gives the peer named `name` is `name` itself: a
-    /// configuration was added for the suite, its public keys have the type of the name, and the
-    /// key encodes as the name does.
-    ///
-    /// What the peer signs under such a suite verifies under its name alone, whichever KEM and
-    /// version the suite runs. A keyed suite of a configuration whose keys have another type
-    /// gives the peer another key, even where the two types encode alike.
-    pub fn keyed(&self, name: &N, suite: &Suite) -> bool {
-        let name = name.encode();
-        self.mode(&suite.id)
-            .is_some_and(|mode| mode.key_type() == TypeId::of::<N>() && suite.key(&name) == name)
+        /// Returns whether the key `suite` gives the peer named `name` is `name` itself: a
+        /// configuration was added for the suite, its public keys have the type of the name, and
+        /// the key encodes as the name does.
+        ///
+        /// What the peer signs under such a suite verifies under its name alone, whichever KEM and
+        /// version the suite runs. A keyed suite of a configuration whose keys have another type
+        /// gives the peer another key, even where the two types encode alike.
+        pub fn keyed(&self, name: &N, suite: &Suite) -> bool {
+            let name = name.encode();
+            self.mode(&suite.id).is_some_and(|mode| {
+                mode.key_type() == TypeId::of::<N>() && suite.key(&name) == name
+            })
+        }
     }
-}
+});
 
 impl<N: Array> crate::Handshake for Multi<N> {
     type Name = N;
