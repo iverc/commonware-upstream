@@ -351,8 +351,8 @@ where
     config.peer_connection_cooldown = Duration::from_millis(250);
     config.allowed_handshake_rate_per_ip = Quota::per_second(NZU32!(128));
     config.allowed_handshake_rate_per_subnet = Quota::per_second(NZU32!(256));
-    config.dial_frequency = Duration::from_millis(200);
-    config.gossip_bit_vec_frequency = GOSSIP;
+    config.dial_frequency = commonware_utils::NZDuration!(Duration::from_millis(200));
+    config.gossip_bit_vec_frequency = commonware_utils::NZDuration!(GOSSIP);
     let (mut network, oracle) = Network::new(context.child("network"), config);
     let (mut sender, mut receiver) = network.register(0, Quota::per_second(NZU32!(100)));
     let network = network.start();

@@ -1307,7 +1307,7 @@ mod tests {
         };
         let remote = Timeout::new(
             Cups::<_, ChaCha20Poly1305>::new(remote, cups::Version::V1),
-            Duration::from_secs(10),
+            NZDuration!(Duration::from_secs(10)),
         );
         let remote = remote
             .dial(

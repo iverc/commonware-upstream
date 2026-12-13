@@ -208,7 +208,7 @@ where
     config.peer_connection_cooldown = Duration::from_millis(250);
     config.allowed_handshake_rate_per_ip = Quota::per_second(NZU32!(128));
     config.allowed_handshake_rate_per_subnet = Quota::per_second(NZU32!(256));
-    config.dial_frequency = Duration::from_millis(200);
+    config.dial_frequency = commonware_utils::NZDuration!(Duration::from_millis(200));
     if let Some(tracked) = world.tracked {
         config.tracked_peer_sets = tracked;
     }
