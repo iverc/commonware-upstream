@@ -203,7 +203,7 @@ mod tests {
         sake::{self, Sake},
         utils::Timeout,
     };
-    use commonware_utils::{NZUsize, non_empty_vec};
+    use commonware_utils::{NZDuration, NZUsize, non_empty_vec};
     use futures::FutureExt;
     use std::{
         num::NonZeroU32,
@@ -262,7 +262,7 @@ mod tests {
             },
             cups::Version::V1,
         );
-        Timeout::new(handshake, Duration::from_secs(10))
+        Timeout::new(handshake, NZDuration!(Duration::from_secs(10)))
     }
 
     fn create_channels(context: impl Metrics) -> Channels<PublicKey> {

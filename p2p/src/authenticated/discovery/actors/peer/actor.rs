@@ -422,7 +422,7 @@ mod tests {
         sake::{self, Sake},
         utils::Timeout,
     };
-    use commonware_utils::{
+    use commonware_utils::{NZDuration,
         NZU32, NZUsize, SystemTimeExt, bitmap::BitMap, non_empty_vec, ordered::Map,
     };
     use rstest::rstest;
@@ -481,7 +481,7 @@ mod tests {
     }
 
     fn handshake<S: Signer>(signer: S) -> Timeout<SakeCups<S, ChaCha20Poly1305>> {
-        Timeout::new(upgrader(signer), Duration::from_secs(10))
+        Timeout::new(upgrader(signer), NZDuration!(Duration::from_secs(10)))
     }
 
     fn create_channels(context: impl Metrics) -> Channels<PublicKey> {

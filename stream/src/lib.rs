@@ -280,7 +280,7 @@ commonware_macros::stability_scope!(BETA {
         use super::*;
         use crate::utils::{Timeout, TimeoutError};
         use commonware_runtime::{Runner as _, Supervisor as _, deterministic, mocks};
-        use commonware_utils::sync::Mutex;
+        use commonware_utils::{NZDuration, sync::Mutex};
         use futures::{FutureExt as _, future::Either};
         use std::{
             convert::Infallible,
@@ -474,7 +474,7 @@ commonware_macros::stability_scope!(BETA {
                 ] {
                     let handshake = OpaqueHandshake::new(Outcome::Success);
                     let received = handshake.received.clone();
-                    let handshake = Timeout::new(handshake, Duration::from_secs(1));
+                    let handshake = Timeout::new(handshake, NZDuration!(Duration::from_secs(1)));
                     let _: OpaqueIdentity = handshake.name();
 
                     // Reuse one handshake for multiple connections in each direction.
@@ -518,8 +518,10 @@ commonware_macros::stability_scope!(BETA {
                 deterministic::Runner::timed(Duration::from_secs(1)).start(|context| async move {
                     let (sink, mut peer_stream) = mocks::Channel::init();
                     let (mut peer_sink, stream) = mocks::Channel::init();
-                    let handshake =
-                        Timeout::new(OpaqueHandshake::new(Outcome::Pending), Duration::from_millis(50));
+                    let handshake = Timeout::new(
+                        OpaqueHandshake::new(Outcome::Pending),
+                        NZDuration!(Duration::from_millis(50)),
+                    );
                     let attempt = if dialer {
                         Either::Left(handshake.dial(
                             context.child("handshake"),
@@ -563,37 +565,46 @@ commonware_macros::stability_scope!(BETA {
         fn timeout_preserves_results_and_releases_connections() {
             for dialer in [false, true] {
                 for outcome in [Outcome::Success, Outcome::Error, Outcome::Pending] {
-                    for duration in [Duration::ZERO, Duration::from_millis(50)] {
+                    // The expired case polls the attempt only after its deadline has passed.
+                    for (duration, expired) in [
+                        (Duration::from_nanos(1), false),
+                        (Duration::from_millis(50), false),
+                        (Duration::from_nanos(1), true),
+                    ] {
                         deterministic::Runner::timed(Duration::from_secs(1)).start(
                             |context| async move {
                                 let (sink, mut peer_stream) = mocks::Channel::init();
                                 let (mut peer_sink, stream) = mocks::Channel::init();
-                                let handshake = Timeout::new(OpaqueHandshake::new(outcome), duration);
+                                let handshake =
+                                    Timeout::new(OpaqueHandshake::new(outcome), NZDuration!(duration));
                                 let start = context.current();
                                 let result = if dialer {
-                                    handshake
-                                        .dial(
-                                            context.child("handshake"),
-                                            b"timeout",
-                                            1,
-                                            OpaqueIdentity(PhantomData),
-                                            OpaqueIdentity(PhantomData),
-                                            stream,
-                                            sink,
-                                        )
-                                        .await
+                                    let attempt = handshake.dial(
+                                        context.child("handshake"),
+                                        b"timeout",
+                                        1,
+                                        OpaqueIdentity(PhantomData),
+                                        OpaqueIdentity(PhantomData),
+                                        stream,
+                                        sink,
+                                    );
+                                    if expired {
+                                        context.sleep(duration).await;
+                                    }
+                                    attempt.await
                                 } else {
-                                    handshake
-                                        .listen(
-                                            context.child("handshake"),
-                                            b"timeout",
-                                            1,
-                                            |_| async { Some(NonEmptyVec::new(OpaqueIdentity(PhantomData))) },
-                                            stream,
-                                            sink,
-                                        )
-                                        .await
-                                        .map(|(_, _, sender, receiver)| (sender, receiver))
+                                    let attempt = handshake.listen(
+                                        context.child("handshake"),
+                                        b"timeout",
+                                        1,
+                                        |_| async { Some(NonEmptyVec::new(OpaqueIdentity(PhantomData))) },
+                                        stream,
+                                        sink,
+                                    );
+                                    if expired {
+                                        context.sleep(duration).await;
+                                    }
+                                    attempt.await.map(|(_, _, sender, receiver)| (sender, receiver))
                                 };
                                 match outcome {
                                     Outcome::Success => assert!(result.is_ok()),
@@ -635,8 +646,10 @@ commonware_macros::stability_scope!(BETA {
                     let (mut peer_sink, stream) = mocks::Channel::init();
                     let dropped = Arc::new(AtomicBool::new(false));
                     let admission = Admission(dropped.clone());
-                    let handshake =
-                        Timeout::new(OpaqueHandshake::new(Outcome::Success), Duration::from_millis(50));
+                    let handshake = Timeout::new(
+                        OpaqueHandshake::new(Outcome::Success),
+                        NZDuration!(Duration::from_millis(50)),
+                    );
                     let mut attempt = Box::pin(handshake.listen(
                         context,
                         b"timeout",
